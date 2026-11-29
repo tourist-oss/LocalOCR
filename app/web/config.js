@@ -34,7 +34,7 @@ export const PROJECT_PREFIX = "小说项目-";
 export const TREE_STEP = 18;
 
 // 标签页上限
-export const TAB_LIMIT = 8;
+export const TAB_LIMIT = 40;
 
 // 侧栏搜索防抖（毫秒）
 export const SEARCH_DEBOUNCE = 300;

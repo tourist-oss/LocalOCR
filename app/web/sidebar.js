@@ -1,4 +1,4 @@
-﻿// 侧栏：项目 / 导入 / 校对 / 搜索 / 设置
+// 侧栏：项目 / 导入 / 校对 / 搜索 / 设置
 import { api } from "./api.js";
 import { SEARCH_DEBOUNCE, THUMB_SIZE, TREE_STEP } from "./config.js";
 
@@ -858,8 +858,13 @@ export class Sidebar {
     this.els.projCurrentName.textContent = project ? project.name : "未打开项目";
     if (project) {
       const state = project.pending ? "保存中…" : `已保存 ${project.updated || ""}`;
+      // 字数只统计稿子（成稿正文）；图片手稿的字数单独标注，避免「没写多少字却显示几万字」
+      const draftChars = project.chars || 0;
+      const pageChars = project.page_chars || 0;
       this.els.projCurrentMeta.textContent =
-        `${project.pages} 页 · ${project.done} 页已识别 · ${project.chars} 字 · ${state}`;
+        `${project.pages} 页手稿 · 已识别 ${project.done} 页 · 稿子 ${draftChars} 字` +
+        (pageChars ? ` · 手稿正文 ${pageChars} 字` : "") +
+        ` · ${state}`;
     } else {
       this.els.projCurrentMeta.textContent = "新建或打开一个项目，识别结果与编辑内容会自动保存";
     }

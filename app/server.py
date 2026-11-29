@@ -66,7 +66,8 @@ APP_DIR = Path(__file__).resolve().parent
 WEB_DIR = APP_DIR / "web"
 ROOT_DIR = APP_DIR.parent
 SETTINGS_PATH = ROOT_DIR / "settings.json"
-PROJECTS_DIR = ROOT_DIR / "projects"
+# 测试可以用环境变量把数据目录指到临时位置，避免跑测试时写真实项目
+PROJECTS_DIR = Path(os.environ.get("LOCALOCR_PROJECTS") or (ROOT_DIR / "projects"))
 # 上传的图片放项目根目录下（不放 %TEMP%：临时目录会被系统清理，
 # 项目里记的绝对路径一旦失效就只能重新指定图片）
 UPLOAD_DIR = ROOT_DIR / "uploads"
@@ -352,7 +353,14 @@ def list_projects() -> list[dict]:
         if not data:
             continue
         pages = data.get("pages") or []
-        chars = sum(int(page.get("chars") or 0) for page in pages)
+        # 项目列表里的字数也按「稿子」算：读 texts/<draftId>.txt，读不到就跳过
+        chars = 0
+        for draft in data.get("drafts") or []:
+            text_path = entry / "texts" / f"{draft.get('id')}.txt"
+            try:
+                chars += len(text_path.read_text(encoding="utf-8"))
+            except OSError:
+                continue
         try:
             mtime = (entry / "project.json").stat().st_mtime
         except OSError:
@@ -1859,7 +1867,9 @@ class AppState:
                 "created": self.project.get("created") or "",
                 "pages": len(self.order),
                 "done": done,
-                "chars": sum(len(self.page_text(p)) for p in self.order),
+                # 字数只算「稿子里的正文」：图片手稿是识别素材，不该混进成稿字数
+                "chars": sum(len(self.draft_text.get(d["id"], "")) for d in self.drafts),
+                "page_chars": sum(len(self.page_text(p)) for p in self.order),
                 "merge": dict(self.project.get("merge") or {"sep": "blank", "marks": False}),
                 "pending": self.project_pending,
                 "assetsDir": str(self.assets_dir() or ""),
@@ -2936,6 +2946,8 @@ class AppState:
         """
         with self.lock:
             texts = [self.page_text(path) for path in self.order]
+            # 稿子也是本书的一部分：只统计图片手稿，会让稿子里的人名反复被标
+            texts.extend(self.draft_text.get(d["id"], "") for d in self.drafts)
         fingerprint = tuple(len(text) for text in texts)
         cached = self._lex_auto
         if cached.get("fp") == fingerprint:
@@ -2985,9 +2997,15 @@ class AppState:
         with self.lock:
             path = next((p for p in self.order if page_id(p) == pid), None)
             if path is None:
-                return None
-            text = self.page_text(path)
-            acked = self.acked.get(path, set())
+                # 草稿（成稿正文、粘贴进来的文本）也能跑词库校对：
+                # 用来快速把书里的专名、人名收进本项目词库
+                if not any(d.get("id") == pid for d in self.drafts):
+                    return None
+                text = self.draft_text.get(pid, "")
+                acked = set()
+            else:
+                text = self.page_text(path)
+                acked = self.acked.get(path, set())
         self.lex.maybe_reload()
         auto = self._lex_auto_words()
         page_obj = self.pages.get(path)

@@ -1,4 +1,4 @@
-// 标签栏：多文档编辑，上限 8 个
+// 标签栏：多文档编辑，上限见 config.TAB_LIMIT（超出时旧标签横向滚动，不做覆盖）
 import { TAB_LIMIT } from "./config.js";
 
 export class Tabs {
@@ -7,7 +7,7 @@ export class Tabs {
     this.onActivate = options.onActivate || (() => {});
     this.onClose = options.onClose || (() => {});
     this.onMenu = options.onMenu || null;
-    this.limit = options.limit || 8;
+    this.limit = options.limit || TAB_LIMIT;
     this.items = [];
     this.activeId = null;
   }

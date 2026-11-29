@@ -20,7 +20,7 @@ import { TextEditor } from "./editor.js";
 import { Sidebar } from "./sidebar.js";
 import { CommandPalette } from "./command.js";
 import { ContextMenu } from "./menu.js";
-import { LEX_DEBOUNCE, ONBOARD_DELAY, QUALITY_LOW } from "./config.js";
+import { LEX_DEBOUNCE, ONBOARD_DELAY, QUALITY_LOW, TAB_LIMIT } from "./config.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -103,7 +103,8 @@ class App {
         const delta = Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
         if (!delta) return;
         event.preventDefault();
-        this.el.tabs.scrollLeft += delta;
+        // 一格滚轮 deltaY 约 100：×2.5 让长标签栏一次滑动明显可见
+        this.el.tabs.scrollLeft += delta * 2.5;
       },
       { passive: false }
     );
@@ -800,11 +801,14 @@ class App {
     $("status-problems").classList.toggle("has", data.problems > 0);
     // 状态栏页码（评审 P2-9：UTF-8 是噪音，页码才有用）
     const pageNo = data.pages.findIndex((page) => page.id === this.currentId);
-    $("status-page").textContent = pageNo >= 0
-      ? `第 ${pageNo + 1}/${data.pages.length} 页`
-      : data.pages.length
-        ? `—/${data.pages.length} 页`
-        : "—";
+    const draft = (data.drafts || []).find((item) => item.id === this.currentId);
+    $("status-page").textContent = draft
+      ? (draft.title || "一稿")
+      : pageNo >= 0
+        ? `第 ${pageNo + 1}/${data.pages.length} 页`
+        : data.pages.length
+          ? `—/${data.pages.length} 页`
+          : "—";
     this.updateQuality(data);
     // 未建项目时提醒：结果只在内存里（评审 P0-1）
     const banner = $("unsaved-banner");
@@ -881,7 +885,7 @@ class App {
   async openOutlineTab() {
     const opened = this.tabs.open({ id: OUTLINE_TAB_ID, name: "大纲" });
     if (!opened) {
-      this.toast("最多同时打开 8 个标签，先关掉一个吧", true);
+      this.toast(`最多同时打开 ${TAB_LIMIT} 个标签，先关掉一个吧`, true);
       return;
     }
     this.setOutlineMode(true);
@@ -2143,7 +2147,7 @@ class App {
 
     const opened = this.tabs.open({ id, name: page.name });
     if (!opened) {
-      this.toast("最多同时打开 8 个文件，先关掉一个吧", true);
+      this.toast(`最多同时打开 ${TAB_LIMIT} 个文件，先关掉一个吧`, true);
       return;
     }
     this.tabs.setDirty(id, false);
@@ -2180,7 +2184,13 @@ class App {
     // 换页了：校对先暂停，进度留着，切回来 Ctrl+Alt+K 继续
     if (this.lexReview && this.lexReview.pageId !== page.id) this.pauseLexReview(true);
 
-    this.refreshLexicon(page.id);
+    // 草稿不在 pages 里，状态栏页码要单独处理（等下一次 state 轮询会慢半拍）
+    if (isDraft) {
+      const title = (page.draft && page.draft.title) || page.name || '一稿';
+      $("status-page").textContent = title;
+    }
+
+    await this.refreshLexicon(page.id);
   }
 
   /** 拉取当前页的未收录词（词库检查）；失败不影响正文 */
@@ -2188,7 +2198,9 @@ class App {
     const enabled = !!(this.snapshot && this.snapshot.lexicon && this.snapshot.lexicon.enabled);
     // snapshot.pages 只含图片页（草稿在 drafts 里），用它判断，避免靠 id 前缀猜
     const isImagePage = (this.snapshot?.pages || []).some((item) => item.id === id);
-    if (!enabled || !id || !isImagePage) {
+    // 草稿（成稿正文 / 粘贴进来的文本）也能校对：用来快速收集本书专名
+    const isDraft = (this.snapshot?.drafts || []).some((item) => item.id === id);
+    if (!enabled || !id || (!isImagePage && !isDraft)) {
       this.lexWords = [];
       this.lexHits = [];
       this.targetHits = [];
@@ -5304,7 +5316,7 @@ class App {
   async openMergeTab() {
     const opened = this.tabs.open({ id: MERGE_TAB_ID, name: "拼接导出" });
     if (!opened) {
-      this.toast("标签页已满（8 个），先关掉一个", true);
+      this.toast(`标签页已满（${TAB_LIMIT} 个），先关掉一个`, true);
       return;
     }
     this.setMergeMode(true);

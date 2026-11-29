@@ -2,6 +2,7 @@
 import json
 import shutil
 import tempfile
+import os
 import sys
 import threading
 import time
@@ -11,6 +12,13 @@ import faulthandler, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+
+# 关键：把数据目录挪到临时位置再 import server。
+# 否则 e2e 里的「当前项目」会落在真实 projects\ 上，一次误操作就把稿子删了。
+_DATA_DIR = tempfile.mkdtemp(prefix="localocr-test-")
+os.environ["LOCALOCR_PROJECTS"] = str(Path(_DATA_DIR) / "projects")
+os.environ["LOCALOCR_UPLOADS"] = str(Path(_DATA_DIR) / "uploads")
+
 import server  # noqa: E402
 
 PORT = 8833
