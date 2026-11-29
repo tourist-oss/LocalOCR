@@ -2544,7 +2544,7 @@ class App {
   }
 
   /** 把某个未收录词替换成建议词：就地改 textarea，可 Ctrl+Z 撤销，然后落盘重算 */
-  // 命中点对应的「要替换的区间」：整串匹配时区间比命中词宽（「一日旺眼」→「一眨眼」）
+  // 命中点对应的「要替换的区间」：整串匹配时区间比命中词宽
   lexHitSpan(hit) {
     const start = hit.span_start === undefined ? hit.start : hit.span_start;
     const end = hit.span_end === undefined ? hit.end : hit.span_end;

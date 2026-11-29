@@ -14,7 +14,7 @@
 
 判定方式**不是**「拿窗口去词表里查」（那样「她站在」这种跨词组合会成片误报），
 而是让分词器自己给出它认为的「词」：jieba 打开 HMM 后，会把词典里没有、但按字序
-统计像词的字串合成一个新词（人名「阳伊」、错字「玻离门」都会这样出来）。凡是
+统计像词的字串合成一个新词（人名、生造词都会这样出来）。凡是
 「分词器认为是词、长度 >= 2、却不在词表里」的，就是未收录词，交给用户决定：
 加入词库（正确的新词）还是忽略（OCR 噪声）。
 """
@@ -58,12 +58,12 @@ SUGGEST_MIN_WEIGHT = 7.0  # 「像不像 × 常不常用」低于这个值的候
 SUGGEST_STRONG_SCORE = 0.9
 SUGGEST_SAFE_WEIGHT = 8.0  # 词频×相似度够高时，即使改动处解释不通也认（「媒休→媒体」8.28）  # 形近/同音证据很硬（如「玻璃门」0.97）时免掉词频门槛  # 首字桶里连「同音/形近」级别的候选都没有，就说明首字可能认错了
 
-# 整串匹配：中文 OCR 常把「一眨眼」错成「一日旺眼」这种，
+# 整串匹配：中文 OCR 常把一个词错成跨字的多字串，
 # 只换两个字解决不了（前面的「日」还在），得把命中词前后各取几个字拼成窗口整体比一次。
 PHRASE_MIN_LEN = 3        # 最短整串：两字窗口没有信息量
 PHRASE_MAX_LEN = 6        # 再长就不是「词」了
 PHRASE_WINDOW = 2         # 命中词左右各看几个字
-PHRASE_MAX_DIST = 2       # 允许的编辑距离（「一日旺眼」→「一眨眼」是 2）
+PHRASE_MAX_DIST = 2       # 允许的编辑距离（整串差两个字也算）
 PHRASE_MIN_FREQ = 1       # 候选的最低词频；「一眨眼」这类词频只有 3，不能按常见度筛
 PHRASE_MAX_ITEMS = 1      # 一个窗口只给最像的一个词，避免「一板一眼」这种凑字数的干扰
 
@@ -695,8 +695,8 @@ class Lexicon:
     def phrase_suggest(self, line: str, start: int, end: int) -> dict | None:
         """给一个未收录词找「整串替换」的候选。
 
-        例：line 里「一日旺眼」，「旺眼」是未收录词；取前后各 2 字拼窗口，
-        窗口「一日旺眼」与词典词「一眨眼」编辑距离 2 → 命中，替换范围是整串。
+        例：line 里某四个字，后两个字是未收录词；取前后各 2 字拼窗口，
+        窗口与词典里的词编辑距离 ≤2 → 命中，替换范围是整串。
         返回 ``{"from", "start", "end", "items": [{word, kind, freq}]}``，无命中返回 None。
         """
         key = f"{start}:{end}:{line[start:end]}"
@@ -729,7 +729,7 @@ class Lexicon:
                 if any(not is_cjk(ch) for ch in window):
                     continue
                 # 窗口的某一端必须落在命中词里，否则就是「借」旁边正常的字凑出的巧合
-                # （「日旺眼人」首尾都是好字，要排掉；「一日旺眼」尾字在命中词里，保留）
+                # （首尾都是好字、却和命中词无关的窗口要排掉；至少一字落在命中词里才保留）
                 if not (start <= ws < end or start <= we - 1 < end):
                     continue
                 for cand_len in (len(window),):
@@ -741,7 +741,7 @@ class Lexicon:
                     for cand in bucket:
                         if cand == window:
                             continue
-                        # 首尾字都对上时只比中间段：「一日旺眼」对「一眨眼」，
+                        # 首尾字都对上时只比中间段（框架词常见这种形态），
                         # 中间是「日旺」对「眨」，这样才不会因为多一个字就整条弃掉
                         if window[0] == cand[0] and window[-1] == cand[-1]:
                             dist = self._edit_distance(window[1:-1], cand[1:-1], max_dist)
@@ -750,13 +750,13 @@ class Lexicon:
                         if dist == 0 or dist > max_dist:
                             continue
                         # 四字以上、错了两个字时，要求首字或尾字还有一个对得上，
-                        # 否则「日旺眼」这种会被「日内瓦」捡走
+                        # 否则纯按长度 + 首字会捡到一堆无关的常用词
                         if dist >= 2 and len(window) >= 4:
                             if cand[0] != window[0] and cand[-1] != window[-1]:
                                 continue
                         if freq.get(cand, 0) < PHRASE_MIN_FREQ:
                             continue
-                        # 首尾都对上（「一X眼」对「一日旺眼」）说明命中框架，优先给；
+                        # 首尾都对上说明命中了一个框架（如「一X眼」），优先给；
                         # 这条排在编辑距离前面，否则「一眨眼」这种低频词永远轮不到
                         framed = 0 if cand[0] == window[0] and cand[-1] == window[-1] else 1
                         head_same = 0 if cand[0] == window[0] else 1
@@ -930,7 +930,7 @@ class Lexicon:
     def detect(self, text: str, allow_phrase: bool = True) -> list[dict]:
         """返回未收录词：``[{line, start, end, word, suggest, span_*}]``。
 
-        start/end 是行内偏移；如果整串匹配命中（「一日旺眼」→「一眨眼」），
+        start/end 是行内偏移；如果整串匹配命中（span 比 word 宽），
         还会给出 ``span_start / span_end / span_text``，表示建议替换的范围。
         """
         if not text:
@@ -958,7 +958,7 @@ class Lexicon:
                         "word": word,
                         "suggest": [],
                     }
-                    # 一级：整串匹配（跨字，「一日旺眼」→「一转眼」）
+                    # 一级：整串匹配（跨字，替换范围可宽于命中词）
                     # 文本页（作者手打）没有 OCR 的漏字/串行，只做字级建议，别整段替换
                     phrase = (
                         self.phrase_suggest(line, offset, offset + length)
@@ -1007,7 +1007,7 @@ class Lexicon:
                             entry["span_text"] = word
                     out.append(entry)
                 offset += length
-        # 相邻的未收录词可能指向同一个整串（「一日」+「旺眼」），只留第一处
+        # 相邻的未收录词可能指向同一个整串，只留第一处
         seen: set[tuple[int, int]] = set()
         unique: list[dict] = []
         for entry in out:
