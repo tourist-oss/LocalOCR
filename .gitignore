@@ -1,0 +1,48 @@
+# ---- Python / venv
+venv/
+venv_synth38/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# ---- 打包产物
+build/
+dist/
+*.spec
+
+# ---- 数据集与模型（体积大，自己按 README 准备）
+hwdb/
+synthtext/
+训练手稿/
+_real/
+_hwdb/
+_hwdb_preview/
+
+# ---- 用户内容（私人稿件、扫描件、词表、设置）
+projects/
+uploads/
+lexicon/
+exports/
+settings.json
+
+# ---- 构建/缓存产物
+data/lm/
+.out_test/
+
+# ---- 本地评测与一次性脚本
+_eval/
+_eval_*.py
+_probe/
+_recovery/
+_legacy/
+_legacy_*.zip
+_*.py
+
+# ---- 截图与日志（需要展示时手动放出）
+ui_*.png
+*.log
+
+# ---- 编辑器
+.idea/
+.vscode/

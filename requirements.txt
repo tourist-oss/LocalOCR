@@ -1,0 +1,19 @@
+# LocalOCR 运行时依赖（Python 3.13）
+# 重建虚拟环境：
+#   python -m venv venv
+#   venv\Scripts\python.exe -m pip install -r requirements.txt
+# 说明：venv 目录本身不建议整目录搬动（pyvenv.cfg 记录了建库时的解释器路径），
+#       换机器或换盘符时按上面的命令重建即可；项目代码、模型缓存可随目录一起搬。
+
+rapidocr==3.10.0
+onnxruntime==1.23.2
+opencv-python-headless==5.0.0.93
+pillow==13.0.0
+numpy==2.5.4
+pyclipper==1.4.0
+shapely==2.2.0
+six==1.17.0
+typing_extensions==4.16.0
+pywebview==6.2.1
+jieba==0.42.1
+websocket-client==1.9.2

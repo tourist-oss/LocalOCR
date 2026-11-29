@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LocalOCR 文本工作台</title>
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+
+<svg id="icons" aria-hidden="true" style="display:none">
+  <symbol id="i-docs" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 4.3 2.6 17.7A2 2 0 0 0 4.3 20.7h15.4a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-9 9"/></symbol>
+  <symbol id="i-popout" viewBox="0 0 24 24"><path d="M14 3h7v7"/><path d="M21 3l-7 7"/><path d="M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4.5v15l13-7.5-13-7.5z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v11"/><path d="m7.5 9.5 4.5 4.5 4.5-4.5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15h18"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-merge" viewBox="0 0 24 24"><path d="M3 6h6M3 12h6M3 18h6"/><path d="M12 12h9"/><path d="m18 8.5 3.5 3.5-3.5 3.5"/></symbol>
+  <symbol id="i-project" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h11a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a2 2 0 0 1-2-2V5z"/><path d="M8 3v18"/><path d="M12 8h4M12 12h4"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H19v18H6.5A2.5 2.5 0 0 1 4 17.5v-13z"/><path d="M8 2v18"/><path d="M12 7h4M12 11h4"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 4h14"/><path d="M12 4v16"/><path d="M8 20h8"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></symbol>
+</svg>
+
+<div id="app">
+
+  <nav id="activitybar">
+    <button class="act" data-view="project" title="项目：正文（卷 → 章 → 稿）/ 资料（Ctrl+1）"><svg><use href="#i-project"/></svg></button>
+    <button class="act" data-view="outline" title="大纲：思维导图与随手记（Ctrl+2）"><svg><use href="#i-merge"/></svg></button>
+    <button class="act" data-view="search" title="跨文件搜索（Ctrl+Shift+F）"><svg><use href="#i-search"/></svg></button>
+    <button class="act" data-view="manuscript" title="手稿：导入图片、识别与校对（Ctrl+3）"><svg><use href="#i-docs"/></svg><span class="badge" id="badge-problems" hidden>0</span></button>
+    <div class="spacer"></div>
+    <button class="act" data-view="settings" title="设置"><svg><use href="#i-gear"/></svg></button>
+    <button class="act" id="btn-toggle-image" title="原图分屏（Ctrl+Alt+I）"><svg><use href="#i-image"/></svg></button>
+  </nav>
+
+  <aside id="sidebar">
+    <header class="side-head">
+      <span id="side-title">项目</span>
+      <div class="side-actions" id="doc-actions">
+        <button class="mini" id="btn-new-text" title="新建空白章节（Ctrl+N）"><svg><use href="#i-text"/></svg></button>
+        <button class="mini" id="btn-import-txt" title="导入 txt 为文本页"><svg><use href="#i-docs"/></svg></button>
+        <button class="mini" id="btn-outline" title="按大纲批量建章"><svg><use href="#i-chevron"/></svg></button>
+        <button class="mini" id="btn-add-files" title="添加图片（Ctrl+O）"><svg><use href="#i-plus"/></svg></button>
+        <button class="mini" id="btn-add-folder" title="添加文件夹（Ctrl+Shift+O）"><svg><use href="#i-folder"/></svg></button>
+        <button class="mini" id="btn-export" title="导出结果（Ctrl+E）"><svg><use href="#i-export"/></svg></button>
+      </div>
+    </header>
+
+    <section class="side-view" id="view-problems" hidden>
+      <div class="side-toolbar">
+        <button class="btn primary" id="btn-import-draft" title="把校对后的文本归入某一章的稿"><span>归入章节…</span></button>
+      </div>
+      <div class="side-toolbar">
+        <button class="btn small wide" id="btn-ack-page" title="当前页所有待复核行一次标成已核对（Ctrl+Alt+Enter）">整页标记已核对</button>
+      </div>
+      <div class="proof-stat" id="proof-stat"></div>
+      <div class="side-filter">
+        <input id="issue-filter" type="search" placeholder="过滤问题…">
+        <span class="count" id="issue-count"></span>
+      </div>
+      <ul id="issue-list" class="list"></ul>
+      <div class="side-empty" id="issue-empty">没有待复核的行。</div>
+    </section>
+
+    <section class="side-view" id="view-search" hidden>
+      <div class="side-filter">
+        <input id="search-input" type="search" placeholder="跨文件搜索文本…">
+      </div>
+      <ul id="search-results" class="list"></ul>
+      <div class="side-empty" id="search-empty">输入关键词搜索所有已识别的文本。</div>
+    </section>
+
+    <section class="side-view" id="view-project" hidden>
+      <div class="proj-bar">
+        <div class="proj-name" id="proj-current-name">未打开项目</div>
+        <div class="proj-meta" id="proj-current-meta">新建或打开一个项目</div>
+      </div>
+      <div class="side-toolbar proj-hint" id="proj-hint">
+        <span>右键树节点可新建 / 重命名 / 删除</span>
+      </div>
+      <ul id="project-tree" class="list tree"></ul>
+      <div class="side-empty" id="tree-empty">
+        <div class="empty-title">项目还是空的</div>
+        <div class="empty-text">在树里右键新建「卷」「章」，然后在章上右键新建草稿；手写稿从「导入」进来，校对完在「校对」里导入成草稿。</div>
+      </div>
+      <div class="proj-switch" id="proj-switch" hidden>
+        <div class="proj-list-title"><span>切换项目</span><button class="mini" id="btn-proj-new" title="新建项目">+</button></div>
+        <ul class="proj-list" id="proj-list"></ul>
+        <div class="side-empty" id="proj-empty">还没有项目</div>
+        <button class="btn small" id="btn-proj-close" disabled>关闭当前项目</button>
+      </div>
+    </section>
+
+    <section class="side-view" id="view-settings" hidden>
+      <div class="settings">
+        <label class="field"><span>模型档位</span>
+          <select id="set-tier">
+            <option value="small">small（0.8–1.5 秒/张）</option>
+            <option value="medium">medium（3–5 秒/张，更准）</option>
+            <option value="hand">hand（PP-OCRv5 server，5–10 秒/张，潦草手写）</option>
+            <option value="tiny">tiny（最快，精度低）</option>
+          </select>
+        </label>
+        <label class="field"><span>字号 <b id="set-font-val">15</b>px</span>
+          <input id="set-font" type="range" min="10" max="28" step="1" value="15">
+        </label>
+        <label class="field"><span>字体</span>
+          <select id="set-family">
+            <option value="mono">等宽（Cascadia Mono）</option>
+            <option value="sans">黑体（Microsoft YaHei UI）</option>
+          </select>
+        </label>
+        <label class="field"><span>主题</span>
+          <select id="set-theme">
+            <option value="light">浅色</option>
+            <option value="dark">深色</option>
+          </select>
+        </label>
+        <label class="field"><span>默认导出目录</span>
+          <input id="set-export" type="text" readonly placeholder="（未设置）">
+        </label>
+        <div class="field-row">
+          <button class="btn" id="btn-pick-export">选择目录…</button>
+        </div>
+        <label class="field checkbox"><input id="set-image" type="checkbox" checked><span>显示原图分屏</span></label>
+        <label class="field checkbox"><input id="set-link-boxes" type="checkbox" checked><span>原图叠加识别框（文本行 ↔ 原图联动）</span></label>
+        <label class="field checkbox"><input id="set-refine" type="checkbox" checked><span>低置信行二次识别（按行放大重跑，更准但慢一些）</span></label>
+        <label class="field checkbox"><input id="set-original" type="checkbox"><span>显示识别原文对照（只读一列，改过的行标黄，Ctrl+Alt+D）</span></label>
+        <hr>
+        <div class="side-sub">图片预处理</div>
+        <div class="hint">识别与显示用的是同一张处理后的图，框位置不会错位。改动后点下面的按钮才会对已识别的页生效。<br>手绘插图、印章、页边批注会被版面分析当成文字切成乱行——最有效的办法是导入前用画图把那一块涂白，只留正文。</div>
+        <label class="field checkbox"><input id="set-prep-rotate" type="checkbox" checked><span>按 EXIF 自动转正（手机照片）</span></label>
+        <label class="field checkbox"><input id="set-prep-trim" type="checkbox"><span>裁掉四周空白边</span></label>
+        <label class="field checkbox"><input id="set-prep-contrast" type="checkbox"><span>增强对比度（淡墨、铅笔）</span></label>
+        <label class="field checkbox"><input id="set-prep-deskew" type="checkbox"><span>小角度纠偏（拍歪的纸）</span></label>
+        <div class="field-row">
+          <button class="btn small" id="btn-prep-apply">对现有页重新识别</button>
+        </div>
+        <hr>
+        <div class="side-sub">纠错规则</div>
+        <div class="hint">识别完成后按顺序替换。标点类问题（中文引号被识别成英文引号、破折号散成 <code>--</code>）建议直接用推荐规则；勾「正则」可用 <code>\d+</code> 之类模式。</div>
+        <div id="rule-list" class="rule-list"></div>
+        <div class="field-row">
+          <button class="btn small" id="btn-rule-add">+ 添加规则</button>
+          <button class="btn small" id="btn-rule-presets">推荐规则…</button>
+          <button class="btn small" id="btn-rule-apply">应用到现有页</button>
+        </div>
+        <hr>
+        <div class="side-sub">词库</div>
+        <label class="field checkbox"><input id="set-lex" type="checkbox"><span>标出词库里没有的词（像输入法词库：人名、自造词加进去就不再标）</span></label>
+        <div class="hint" id="lex-stats">基础词典 + 你的词库。判断方式是分词器认为像词、词库里却没有的字串；正确的新词点正文右键「加入词库」即可。</div>
+        <div class="field-row">
+          <button class="btn small" id="btn-lex-manage">管理词库…</button>
+          <button class="btn small" id="btn-lex-import">导入词表…</button>
+        </div>
+        <label class="field checkbox"><input id="set-complete" type="checkbox"><span>输入时提示候选词（打出几个字就列词库和项目里的词，↑↓ 选、Tab/Enter 补上）</span></label>
+        <div class="hint">候选取自词表 + 本书里反复出现的人名。Esc 关掉提示；不想要自动弹窗可以关掉这一项，改用 Ctrl+空格 手动唤出。</div>
+        <label class="field checkbox"><input id="set-targets" type="checkbox"><span>标出需要人工核对的靶点（数字日期、生僻字、省略号/波浪号这类风格化写法）</span></label>
+        <div class="hint">这几类程序判断不了对错，只标出来让你看一眼；状态栏的「N 处待核」可以跳着看。</div>
+        <div class="side-sub" style="margin-top:12px">专名基准</div>
+        <div class="hint" id="canon-stats">人物 / 地点的标准写法。写好之后，正文里出现「杨伊」「洋伊」这类形近写法会被标出来，提示改成基准里的写法。</div>
+        <div class="field-row">
+          <button class="btn small" id="btn-canon-person">人物基准…</button>
+          <button class="btn small" id="btn-canon-setting">设定基准…</button>
+        </div>
+        <div class="side-sub" style="margin-top:12px">格式规范</div>
+        <div class="hint">引号成对、破折号、省略号、半角标点转全角——只动标点不动字，先预览再应用。</div>
+        <div class="field-row">
+          <button class="btn small" id="btn-format">格式规范化…</button>
+        </div>
+        <hr>
+        <div class="side-sub">最近项目</div>
+        <div id="set-recent" class="recent-list"></div>
+        <div class="hint">点左侧文档名即可回到该项目上次的页序；项目名旁的 ● 表示还有内容没落盘。</div>
+        <hr>
+        <div class="side-sub">配置</div>
+        <div class="field-row">
+          <button class="btn small" id="btn-settings-export">导出设置…</button>
+          <button class="btn small" id="btn-settings-import">导入设置…</button>
+        </div>
+        <div class="hint">导出会得到一份 JSON（档位、主题、字号、预处理、纠错规则等），换台机器直接导入。</div>
+
+        <div class="side-sub">旧项目迁移</div>
+        <div class="hint">把 schema 4 及更早的项目迁成「卷 → 章 → 稿」。迁移前会自动留一份 project.json 备份（.backup-v4-时间戳）。</div>
+        <div class="row-line">
+          <button class="btn small" id="btn-mig-scan">扫描旧项目</button>
+          <span class="dim" id="mig-sum"></span>
+        </div>
+        <ul class="mig-list" id="mig-list" hidden></ul>
+        <button class="btn small primary" id="btn-mig-run" hidden>迁移选中</button>
+        <hr>
+        <div class="hint">模型在首次使用某个档位时会自动下载（约 30–130MB），之后离线可用。</div>
+        <div class="hint">手写/连笔字识别率有限：印刷体≈99%，工整手写 85–95%，草书明显下降。</div>
+      </div>
+    </section>
+  </aside>
+
+  <div id="splitter" title="拖动调整侧栏宽度"></div>
+
+  <main id="main">
+    <div id="tabs"><div id="tab-list"></div><div id="tab-fill"></div><button id="project-chip" title="当前项目（点击打开项目面板）" hidden><svg><use href="#i-project"/></svg><span id="project-chip-name"></span><i id="project-chip-state"></i></button></div>
+
+    <div id="error-bar" hidden>
+      <span id="error-text">识别失败</span>
+      <button class="btn small" id="btn-retry-one">重试这一页</button>
+      <button class="btn small" id="btn-relink" hidden>重新指定图片…</button>
+      <button class="mini" id="btn-error-close" title="关闭"><svg><use href="#i-close"/></svg></button>
+    </div>
+
+    <div id="editor-wrap">
+      <div id="image-pane">
+        <div class="pane-head">
+          <span id="image-name">原图</span>
+          <span id="image-stale" class="pill warn" hidden>框坐标可能过时</span>
+          <button class="mini" id="btn-popout" title="在新窗口打开（置顶）"><svg><use href="#i-popout"/></svg></button>
+          <button class="mini" id="btn-hide-image" title="关闭分屏"><svg><use href="#i-close"/></svg></button>
+        </div>
+        <div id="image-stage">
+          <div id="image-frame">
+            <img id="image-el" alt="">
+            <div id="img-overlay"></div>
+          </div>
+        </div>
+      </div>
+      <div id="split-image" title="拖动调整原图宽度"></div>
+
+      <div id="editor-host">
+        <div id="gutter"></div>
+        <div id="code-area">
+          <div id="highlight"></div>
+          <pre id="lex-layer"></pre>
+          <textarea id="editor" spellcheck="false" wrap="off" autocomplete="off"></textarea>
+          <div id="empty-state">
+            <div class="empty-title">从左侧选择一个文件开始编辑</div>
+            <div class="empty-sub">低置信度的行会用淡红色标出，Ctrl+J 跳到下一个待复核处</div>
+            <div class="empty-keys">
+              <span><kbd>Ctrl</kbd>+<kbd>O</kbd> 添加图片</span>
+              <span><kbd>F5</kbd> 开始识别</span>
+              <span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> 命令面板</span>
+            </div>
+          </div>
+          <div id="findbar" hidden>
+            <input id="find-input" type="search" placeholder="查找">
+            <span id="find-count">0/0</span>
+            <input id="replace-input" type="text" placeholder="替换为">
+            <button class="mini" id="btn-find-prev" title="上一个（Shift+Enter）">↑</button>
+            <button class="mini" id="btn-find-next" title="下一个（Enter）">↓</button>
+            <button class="mini" id="btn-replace-one" title="替换">替换</button>
+            <button class="mini" id="btn-replace-all" title="全部替换">全部</button>
+            <button class="mini" id="btn-find-close" title="关闭（Esc）"><svg><use href="#i-close"/></svg></button>
+          </div>
+          <div id="replace-hint" class="find-hint" hidden></div>
+        </div>
+        <div id="complete" hidden></div>
+        <canvas id="minimap" width="64"></canvas>
+        <div id="compare-pane" hidden>
+          <div class="pane-head">
+            <span id="compare-name">识别原文</span>
+            <span id="compare-note">只读 · 改过的行标黄</span>
+            <button class="mini" id="btn-hide-compare" title="关闭对照（Ctrl+Alt+D）"><svg><use href="#i-close"/></svg></button>
+          </div>
+          <div id="compare-body"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="outline-workspace" hidden>
+      <div class="mw-head">
+        <span class="mw-title">大纲</span>
+        <button class="btn small" id="btn-outline-add">＋ 节点</button>
+        <button class="btn small" id="btn-outline-expand">全部展开</button>
+        <button class="btn small" id="btn-outline-collapse">全部收起</button>
+        <input id="outline-filter" class="mw-input" placeholder="筛选节点…">
+        <span class="mw-stats" id="outline-stats"></span>
+        <span class="mw-spacer"></span>
+        <button class="btn small" id="btn-outline-fit">适应画布</button>
+        <button class="btn small" id="btn-outline-tidy">自动整理</button>
+        <span class="outline-tip">Enter 新建同级 · Tab 缩进 · 双击改名 · 滚轮缩放 · 空白处拖动平移</span>
+      </div>
+      <div class="outline-body">
+        <div class="outline-side">
+          <ul id="outline-tree" class="outline-tree"></ul>
+          <div id="outline-empty" class="outline-empty">
+            <p class="empty-title">还没有节点</p>
+            <p>先把想法写成一行一行的节点：Enter 建同级，Tab 变子级；以后可以把节点绑定到章。</p>
+          </div>
+        </div>
+        <div class="outline-canvas" id="outline-canvas">
+          <svg id="outline-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+          <div class="outline-zoom" id="outline-zoom">100%</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="merge-workspace" hidden>
+      <div class="mw-head">
+        <span class="mw-title">拼接导出</span>
+        <label class="mw-field"><span>页与页之间</span>
+          <select id="merge-sep">
+            <option value="blank">空一行（适合连排正文）</option>
+            <option value="newline">只换行</option>
+            <option value="rule">分隔线 ---</option>
+            <option value="none">直接相接（续行/断句）</option>
+          </select>
+        </label>
+        <label class="mw-field checkbox"><input id="merge-marks" type="checkbox"><span>每页前加页码</span></label>
+        <span class="mw-stats" id="merge-stats">0 页 · 0 字</span>
+        <span class="mw-spacer"></span>
+        <button class="btn small" id="btn-merge-refresh">刷新预览</button>
+        <button class="btn small" id="btn-merge-copy">复制全文</button>
+        <button class="btn primary small" id="btn-merge-export">导出合并文件…</button>
+      </div>
+      <div class="mw-body">
+        <div class="mw-list-wrap">
+          <div class="mw-list-head">
+            <span>拼接顺序</span>
+            <span class="mw-list-hint">按住行拖动，或用 ↑↓ 调整</span>
+          </div>
+          <ul class="mw-list" id="merge-list"></ul>
+          <div class="side-empty" id="merge-empty" hidden>还没有页：先从文档视图添加图片</div>
+        </div>
+        <div class="mw-preview-wrap">
+          <textarea id="merge-preview" readonly spellcheck="false" placeholder="按左侧顺序拼接所有已识别的文本"></textarea>
+        </div>
+      </div>
+    </div>
+
+    <div id="ocr-panel" hidden>
+      <div class="panel-head">
+        <span>手稿页</span>
+        <span class="op-meta" id="ocr-panel-meta"></span>
+        <span class="spacer"></span>
+        <button class="mini" id="btn-ocr-more" title="打开完整手稿视图（Ctrl+3）"><svg><use href="#i-docs"/></svg></button>
+        <button class="mini" id="btn-ocr-close" title="收起"><svg><use href="#i-close"/></svg></button>
+      </div>
+      <ul id="ocr-strip" class="ocr-strip"></ul>
+    </div>
+
+    <div id="panel" hidden>
+      <div class="panel-head"><span>输出</span><button class="mini" id="btn-panel-close"><svg><use href="#i-close"/></svg></button></div>
+      <ul id="log-list" class="log-list"></ul>
+    </div>
+  </main>
+
+  <footer id="statusbar">
+    <span class="sb-item" id="status-engine">就绪</span>
+    <span class="sb-item" id="status-progress"></span>
+    <div class="progress" id="progress" hidden><div id="progress-fill"></div></div>
+    <span class="sb-spacer"></span>
+    <button class="sb-item link" id="status-lncol">Ln 1, Col 1</button>
+    <span class="sb-item" id="status-chars">0 字</span>
+    <span class="sb-item" id="status-problems" title="待复核行数">0 复核</span>
+    <button class="sb-item link" id="status-lex" title="本页未收录词（点击查看）" hidden>0 生词</button>
+        <button class="sb-item link" id="status-targets" title="本页待人工核对的位置（点击跳到下一处）" hidden>0 处待核</button>
+    <span class="sb-item" id="status-page" title="当前页 / 总页数">—</span>
+    <button class="sb-item link" id="status-quality" title="本页识别均分" hidden>均分 —</button>
+    <span class="sb-item" id="status-tier">small</span>
+    <button class="sb-item link" id="status-panel" title="输出面板"><svg><use href="#i-panel"/></svg></button>
+  </footer>
+</div>
+
+<div id="export-dialog" hidden>
+  <div class="modal-box wide">
+    <div class="modal-head">导出</div>
+    <div class="modal-body">
+      <div class="field"><span>导出什么</span>
+        <div class="radio-row">
+          <label><input type="radio" name="export-mode" value="files" checked> 正文稿 → 文件（txt）</label>
+          <label><input type="radio" name="export-mode" value="chapter"> 手稿页正文 → 写入章节稿</label>
+        </div>
+      </div>
+
+      <div id="export-files-pane">
+        <div class="field"><span>导出哪些章</span>
+          <div class="exp-tools">
+            <button class="mini link" id="btn-exp-all">全选</button>
+            <button class="mini link" id="btn-exp-none">全不选</button>
+            <span class="exp-sum" id="export-sum"></span>
+          </div>
+          <ul class="exp-tree" id="export-tree"></ul>
+        </div>
+        <label class="field checkbox"><input id="export-merge" type="checkbox"><span>同时合并成一本（按卷 → 章 → 稿顺序）</span></label>
+        <div class="field"><span>导出目录</span>
+          <div class="row">
+            <input id="export-dir" type="text" readonly>
+            <button class="btn small" id="btn-export-pick">选择…</button>
+            <button class="btn small" id="btn-export-default">项目内</button>
+          </div>
+        </div>
+        <div class="hint" id="export-hint">每章取「定稿」，没有定稿取「当前稿」；一篇稿一个 txt，空章自动跳过。默认导出到项目的 <code>exports\</code>。</div>
+      </div>
+
+      <div id="export-chapter-pane" hidden>
+        <div class="field"><span>写入哪一章</span>
+          <select id="export-chapter-select"></select>
+        </div>
+        <div class="field"><span>写入方式</span>
+          <div class="radio-row col">
+            <label><input type="radio" name="export-write-mode" value="each" checked> 每页单独一篇稿</label>
+            <label><input type="radio" name="export-write-mode" value="merge"> 合并成一稿</label>
+            <label><input type="radio" name="export-write-mode" value="append"> 追加到这一章的当前稿</label>
+          </div>
+        </div>
+        <div class="field"><span>手稿页</span>
+          <div class="radio-row">
+            <label><input type="radio" name="export-pages" value="proofed" checked> 全部已校对/已识别的页</label>
+            <label><input type="radio" name="export-pages" value="selected"> 当前选中的页</label>
+            <label><input type="radio" name="export-pages" value="current"> 当前打开的页</label>
+          </div>
+        </div>
+        <div class="hint">写入的是校对后的文本。章节下还没有稿时会自动建一篇「一稿」；已归过稿的页会提示先撤销。</div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="btn-export-cancel">取消</button>
+      <button class="btn primary" id="btn-export-run">开始</button>
+    </div>
+  </div>
+</div>
+
+<div id="welcome" hidden>
+  <div class="welcome-box">
+    <div class="welcome-side">
+      <div class="welcome-brand">LocalOCR</div>
+      <div class="welcome-tag">写作 · 手写稿数字化</div>
+      <button class="welcome-nav active" data-go="projects">项目</button>
+      <button class="welcome-nav" data-go="help">快捷键</button>
+    </div>
+    <div class="welcome-main">
+      <div class="welcome-head">
+        <h1>打开或新建项目</h1>
+        <div class="welcome-actions">
+          <button class="btn primary" id="btn-welcome-new">新建项目</button>
+          <button class="btn" id="btn-welcome-open-folder">导入图片建项目</button>
+          <button class="btn" id="btn-welcome-skip">先不建项目</button>
+        </div>
+      </div>
+      <div class="welcome-search"><input id="welcome-filter" type="search" placeholder="搜索项目…"></div>
+      <ul class="welcome-list" id="welcome-list"></ul>
+      <div class="welcome-empty" id="welcome-empty">还没有项目——新建一个，之后识别、编辑、页序都会自动保存。</div>
+      <div class="welcome-help" id="welcome-help" hidden>
+        <div><kbd>Ctrl+N</kbd> 新建章节　<kbd>Ctrl+Shift+V</kbd> 从剪贴板新建　<kbd>Ctrl+O</kbd> 添加图片</div>
+        <div><kbd>Ctrl+Shift+P</kbd> 命令面板　<kbd>Ctrl+Alt+M</kbd> 拼接导出　<kbd>F5</kbd> 开始识别</div>
+        <div>关闭这页后随时可以从「项目」视图回来。</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="reocr-dialog" hidden>
+  <div class="modal-box">
+    <div class="modal-head">重新识别</div>
+    <div class="modal-body">
+      <div class="hint" id="reocr-hint">这些页里有你改过的文本，先选一种方式：</div>
+      <div class="radio-row col">
+        <label><input type="radio" name="reocr-mode" value="keep" checked> 保留我的文本，只重建框与置信度（推荐）</label>
+        <label><input type="radio" name="reocr-mode" value="overwrite"> 用重新识别的结果覆盖（我的修改会被替换）</label>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="btn-reocr-cancel">取消</button>
+      <button class="btn primary" id="btn-reocr-run">开始</button>
+    </div>
+  </div>
+</div>
+
+<div id="canon-dialog" class="modal" hidden>
+  <div class="modal-box">
+    <div class="modal-head"><span id="canon-title">人物基准</span><button class="modal-x" id="btn-canon-x" title="关闭">✕</button></div>
+    <div class="modal-body">
+      <p class="hint">一行一个，以 # 开头的是分组标题；别名写在括号里，如「- 阳伊（别名：阳伊伊、伊伊）」。这里写的是正确写法，正文里形近或同音的其它写法会被标出来。</p>
+      <textarea id="canon-text" spellcheck="false" placeholder="# 人物&#10;## 主要&#10;- 阳伊（别名：阳伊伊、伊伊）&#10;- 露依"></textarea>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="btn-canon-cancel">取消</button>
+      <button class="btn primary" id="btn-canon-save">保存</button>
+    </div>
+  </div>
+</div>
+
+<div id="format-dialog" class="modal" hidden>
+  <div class="modal-box wide">
+    <div class="modal-head"><span>格式规范化</span><button class="modal-x" id="btn-format-x" title="关闭">✕</button></div>
+    <div class="modal-body">
+      <p class="hint">只动标点与空白，不改字。「应用」会直接改正文并自动保存。</p>
+      <div class="fmt-rules" id="fmt-rules"></div>
+      <div class="fmt-sum" id="fmt-sum"></div>
+      <div class="fmt-preview" id="fmt-preview"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="btn-format-cancel">取消</button>
+      <button class="btn primary" id="btn-format-apply">应用</button>
+    </div>
+  </div>
+</div>
+
+<div id="lex-manage-dialog" class="modal" hidden>
+  <div class="modal-box wide">
+    <div class="modal-head"><span id="lexm-title">词库管理</span><button class="modal-x" id="btn-lexm-x" title="关闭">✕</button></div>
+    <div class="modal-body">
+      <div class="lexm-bar">
+        <input id="lexm-filter" type="text" placeholder="过滤词…" autocomplete="off" spellcheck="false">
+        <button class="btn small" id="btn-lexm-to-project">全部 → 本项目</button>
+        <button class="btn small" id="btn-lexm-to-user">全部 → 我的词库</button>
+      </div>
+      <div class="lexm-cols">
+        <div class="lexm-col">
+          <div class="lexm-head">我的词库 <span class="lexm-n" id="lexm-user-n">0</span></div>
+          <div class="lexm-list" id="lexm-user"></div>
+        </div>
+        <div class="lexm-col">
+          <div class="lexm-head">本项目词库 <span class="lexm-n" id="lexm-project-n">0</span></div>
+          <div class="lexm-list" id="lexm-project"></div>
+        </div>
+        <div class="lexm-col">
+          <div class="lexm-head">忽略表 <span class="lexm-n" id="lexm-ignore-n">0</span></div>
+          <div class="lexm-list" id="lexm-ignore"></div>
+        </div>
+      </div>
+      <p class="hint">点词后面的 × 从那一层删掉；忽略表里的「恢复」让它重新参与检查。搬运只改词表，不动正文。</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="btn-lexm-export">导出为 txt</button>
+      <button class="btn primary" id="btn-lexm-close">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="undo-dialog" class="modal" hidden>
+  <div class="modal-box wide">
+    <div class="modal-head"><span id="undo-title">替换历史</span><button class="modal-x" id="btn-undo-x" title="关闭">✕</button></div>
+    <div class="modal-body">
+      <p class="hint">每页各自一份历史，切页不丢。「回到这一步之后」会把这步之后的改动全部撤回，这一步本身保留。</p>
+      <div class="undo-list" id="undo-list"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="btn-undo-all">全部撤销</button>
+      <button class="btn primary" id="btn-undo-close">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="lex-dialog" hidden>
+  <div class="modal-box">
+    <div class="modal-head">未收录词 <span class="hint" id="lex-hint"></span></div>
+    <div class="modal-body">
+      <div class="hint">这些是分词器认为像词、词库里却没有的字串：人名和自造词可以直接加入词库，OCR 噪声就忽略。点词＝加入词库，Shift+点＝忽略。</div>
+      <div id="lex-words" class="lex-words"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="btn-lex-review">逐条校对…</button>
+      <button class="btn" id="btn-lex-ignore-all">全部忽略</button>
+      <button class="btn primary" id="btn-lex-add-all">全部加入词库</button>
+      <button class="btn" id="btn-lex-close">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="lex-review" hidden>
+  <div class="lr-top">
+    <span class="lr-progress" id="lr-progress">1 / 10</span>
+    <span class="lr-word" id="lr-word"></span>
+    <button class="lr-pause" id="lr-history" type="button" title="这一页的替换历史，可回退到任意一步">历史</button>
+    <button class="lr-pause" id="lr-undo" type="button" title="撤销本页上一次替换">撤销</button>
+    <button class="lr-pause" id="lr-pause" type="button" title="暂停（Esc），改完别处按 Ctrl+Alt+K 继续">暂停</button>
+  </div>
+  <div class="lr-context" id="lr-context"></div>
+  <div class="lr-actions" id="lr-actions"></div>
+  <div class="lr-edit">
+    <input id="lr-input" type="text" autocomplete="off" spellcheck="false"
+           placeholder="直接输入正确写法，Enter 替换（留空回车＝保留不动）">
+    <button class="lr-act primary" id="lr-apply" type="button">替换</button>
+  </div>
+  <div class="lr-hint">↑↓ 选择 · Enter 确认 · 输入框里打任意字都能替换 · Ctrl+Alt+K 继续 · Esc 暂停</div>
+</div>
+
+<div id="palette" hidden>
+  <div class="palette-box">
+    <input id="palette-input" type="text" placeholder="输入命令…" autocomplete="off">
+    <ul id="palette-list"></ul>
+  </div>
+</div>
+
+<div id="bind-dialog" hidden>
+  <div class="modal-box">
+    <div class="modal-head">
+      <span>绑定到章节</span>
+      <button class="mini" id="btn-bind-close" title="关闭"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="hint" id="bind-node-name"></div>
+      <div class="bind-filters">
+        <select id="bind-vol" title="按卷筛选"></select>
+        <select id="bind-chap" title="按章筛选"></select>
+      </div>
+      <input id="bind-search" type="text" placeholder="搜章节标题…" autocomplete="off">
+      <ul id="bind-results" class="bind-results"></ul>
+      <div class="hint" id="bind-hint">点搜索结果里的章节即可绑定；上方两个下拉框用来缩小范围。</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="btn-bind-cancel">取消</button>
+    </div>
+  </div>
+</div>
+
+<div id="draft-dialog" hidden>
+  <div class="modal-box">
+    <div class="modal-head">归入章节</div>
+    <div class="modal-body">
+      <div class="hint" id="draft-hint">把校对后的文本放进「正文 → 卷 → 章」。</div>
+      <label class="field"><span>目标章节</span>
+        <select id="draft-chap"></select>
+      </label>
+      <div class="side-sub">导入方式</div>
+      <div class="radio-row col">
+        <label><input type="radio" name="draft-mode" value="each" checked> 每页单独一篇草稿</label>
+        <label><input type="radio" name="draft-mode" value="merge"> 合并成一篇草稿</label>
+        <label><input type="radio" name="draft-mode" value="append"> 追加到当前打开的草稿</label>
+      </div>
+      <label class="field"><span>草稿名（合并/追加时可空）</span>
+        <input id="draft-title" type="text" placeholder="默认用页名或「章节名 草稿」">
+      </label>
+      <label class="field checkbox"><input id="draft-keep" type="checkbox" checked><span>记住这些草稿来自哪几页 OCR（便于溯源）</span></label>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="btn-draft-cancel">取消</button>
+      <button class="btn primary" id="btn-draft-run">导入</button>
+    </div>
+  </div>
+</div>
+
+<div id="hand-dialog" hidden>
+  <div class="hd-head" id="hand-drag">
+    <span class="hd-title">手稿</span>
+    <span class="hd-meta" id="hand-dialog-meta"></span>
+    <span class="hd-spacer"></span>
+    <button class="mini" id="btn-hand-close" title="关闭（Esc）"><svg><use href="#i-close"/></svg></button>
+  </div>
+  <div class="hd-body">
+      <div class="hand-head">
+        <div class="hand-title" id="hand-batch-name">手稿</div>
+        <div class="hand-meta" id="hand-batch-meta">把拍照/扫描的页面拖进来</div>
+      </div>
+      <div class="side-toolbar">
+        <button class="btn primary" id="btn-start" title="开始识别（F5 或 Ctrl+Enter）"><svg><use href="#i-play"/></svg><span>开始识别</span></button>
+        <button class="btn" id="btn-stop" title="停止识别（Esc）" disabled><svg><use href="#i-stop"/></svg><span>停止</span></button>
+        <select id="tier-select" title="模型档位">
+          <option value="small">small · 快</option>
+          <option value="medium">medium · 准</option>
+          <option value="hand">hand · 手写</option>
+          <option value="tiny">tiny · 极快</option>
+        </select>
+      </div>
+      <div class="side-toolbar">
+        <button class="btn" id="btn-retry-failed" hidden><span>重试失败页</span></button>
+      </div>
+      <div id="unsaved-banner" hidden>
+        <span id="unsaved-text">还没建项目：关窗会丢失识别结果和修改</span>
+        <button class="mini link" id="btn-unsaved-save" title="把当前列表存成一个项目">存为项目</button>
+      </div>
+      <div class="side-filter">
+        <input id="doc-filter" type="search" placeholder="过滤文件名…">
+        <select id="doc-status" title="按状态筛选">
+          <option value="">全部状态</option>
+          <option value="error">失败</option>
+          <option value="pending">待识别</option>
+          <option value="running">识别中</option>
+          <option value="done">已识别</option>
+        </select>
+        <button class="mini" id="btn-move-up" title="上移当前文件（Alt+↑）"><svg><use href="#i-up"/></svg></button>
+        <button class="mini" id="btn-move-down" title="下移当前文件（Alt+↓）"><svg><use href="#i-down"/></svg></button>
+        <button class="mini" id="btn-clear" title="清空列表（不会删磁盘文件）"><svg><use href="#i-trash"/></svg></button>
+      </div>
+      <div class="batch-bar" id="batch-bar" hidden>
+        <span class="batch-count" id="batch-count">已选 0 页</span>
+        <button class="mini" id="btn-batch-up" title="上移选中（按块移动）"><svg><use href="#i-up"/></svg></button>
+        <button class="mini" id="btn-batch-down" title="下移选中（按块移动）"><svg><use href="#i-down"/></svg></button>
+        <button class="mini" id="btn-batch-reocr" title="按当前档位重新识别选中页"><svg><use href="#i-play"/></svg></button>
+        <button class="mini" id="btn-batch-export" title="导出选中页"><svg><use href="#i-export"/></svg></button>
+        <button class="mini" id="btn-batch-remove" title="从列表移除选中页"><svg><use href="#i-trash"/></svg></button>
+        <button class="mini" id="btn-batch-clear" title="取消选择"><svg><use href="#i-close"/></svg></button>
+        <div class="batch-note" id="batch-note" hidden>筛选状态下，批量操作仍在完整列表上生效</div>
+      </div>
+      <ul id="doc-list" class="list hand-grid"></ul>
+      <div class="side-empty" id="doc-empty">
+        <div class="empty-title">开始写作</div>
+        <div class="empty-text">新建章节直接写；有手写稿就先导入图片再识别。</div>
+        <div class="empty-actions">
+          <button class="btn small primary" id="btn-empty-new">新建章节</button>
+          <button class="btn small" id="btn-empty-add">添加图片…</button>
+          <button class="btn small" id="btn-empty-folder">添加文件夹…</button>
+        </div>
+        <div class="empty-text">也可以拖动图片/文件夹进窗口；导入 .txt 或大纲可以批量生成章节。</div>
+      </div>
+  </div>
+</div>
+
+<div id="drag-hint" hidden></div>
+<div id="toast" hidden></div>
+
+<script type="module" src="/web/app.js"></script>
+</body>
+</html>

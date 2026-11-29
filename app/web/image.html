@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>原图</title>
+<style>
+  :root {
+    --bg: #fbfbfc;
+    --bg-2: #f3f4f6;
+    --fg: #1f2328;
+    --fg-dim: #6b7280;
+    --border: #e3e5e8;
+    --accent: #2f6fe4;
+  }
+  html[data-theme="dark"] {
+    --bg: #1c1e21;
+    --bg-2: #24262a;
+    --fg: #e6e8eb;
+    --fg-dim: #9aa0a6;
+    --border: #34373c;
+    --accent: #6ea8ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--fg);
+    font: 12.5px/1.5 "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+    overflow: hidden;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    padding: 6px 10px;
+    background: var(--bg-2);
+    border-bottom: 1px solid var(--border);
+    user-select: none;
+  }
+  #title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  .hint { color: var(--fg-dim); font-size: 11px; white-space: nowrap; }
+  button {
+    font: inherit;
+    padding: 2px 8px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg);
+    color: var(--fg);
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  #stage {
+    flex: 1;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: grab;
+    background: var(--bg);
+    position: relative;
+  }
+  #stage.dragging { cursor: grabbing; }
+  #img {
+    position: absolute;
+    left: 0;
+    top: 0;
+    max-width: none;
+    max-height: none;
+    transform-origin: 0 0;
+    image-rendering: auto;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+  #empty {
+    position: absolute;
+    color: var(--fg-dim);
+  }
+</style>
+</head>
+<body>
+  <header>
+    <span id="title">原图</span>
+    <span class="hint" id="zoom">100%</span>
+    <button id="btn-fit" title="适应窗口（Ctrl+0）">适应</button>
+    <button id="btn-100" title="原始大小（Ctrl+1）">1:1</button>
+    <button id="btn-top" title="切换置顶（需要桌面壳支持）" hidden>置顶</button>
+  </header>
+  <div id="stage">
+    <div id="empty">没有图片</div>
+    <img id="img" alt="" hidden>
+  </div>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const id = params.get("id") || "";
+    const raw = params.get("raw") === "1";
+    const name = params.get("name") || "";
+    const stage = document.getElementById("stage");
+    const img = document.getElementById("img");
+    const zoomLabel = document.getElementById("zoom");
+    const empty = document.getElementById("empty");
+
+    document.getElementById("title").textContent = name || "原图";
+    document.title = `${name || "原图"} · 置顶小窗`;
+
+    let scale = 1;
+    let fitScale = 1;
+    let offsetX = 0;
+    let offsetY = 0;
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+
+    function apply() {
+      img.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${scale})`;
+      zoomLabel.textContent = `${Math.round(scale * 100)}%`;
+    }
+
+    function fit() {
+      const nw = img.naturalWidth || 1;
+      const nh = img.naturalHeight || 1;
+      const sw = stage.clientWidth - 8;
+      const sh = stage.clientHeight - 8;
+      fitScale = Math.min(sw / nw, sh / nh, 1);
+      scale = fitScale;
+      offsetX = (stage.clientWidth - nw * scale) / 2;
+      offsetY = (stage.clientHeight - nh * scale) / 2;
+      apply();
+    }
+
+    function actualSize() {
+      const nw = img.naturalWidth || 1;
+      const nh = img.naturalHeight || 1;
+      scale = 1;
+      fitScale = fitScale || 1;
+      offsetX = (stage.clientWidth - nw) / 2;
+      offsetY = (stage.clientHeight - nh) / 2;
+      apply();
+    }
+
+    function zoomAt(factor, clientX, clientY) {
+      const rect = stage.getBoundingClientRect();
+      const px = (clientX ?? rect.left + rect.width / 2) - rect.left;
+      const py = (clientY ?? rect.top + rect.height / 2) - rect.top;
+      const next = Math.min(8, Math.max(0.05, scale * factor));
+      const k = next / scale;
+      offsetX = px - (px - offsetX) * k;
+      offsetY = py - (py - offsetY) * k;
+      scale = next;
+      apply();
+    }
+
+    img.addEventListener("load", () => {
+      img.hidden = false;
+      empty.hidden = true;
+      fit();
+    });
+    img.addEventListener("error", () => {
+      img.hidden = true;
+      empty.hidden = false;
+      empty.textContent = "图片加载失败（可能已被移动或删除）";
+    });
+
+    stage.addEventListener("wheel", (event) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      zoomAt(event.deltaY < 0 ? 1.12 : 1 / 1.12, event.clientX, event.clientY);
+    }, { passive: false });
+
+    stage.addEventListener("mousedown", (event) => {
+      if (event.button !== 0) return;
+      dragging = true;
+      startX = event.clientX - offsetX;
+      startY = event.clientY - offsetY;
+      stage.classList.add("dragging");
+    });
+    window.addEventListener("mousemove", (event) => {
+      if (!dragging) return;
+      offsetX = event.clientX - startX;
+      offsetY = event.clientY - startY;
+      apply();
+    });
+    window.addEventListener("mouseup", () => {
+      dragging = false;
+      stage.classList.remove("dragging");
+    });
+    stage.addEventListener("dblclick", () => fit());
+
+    document.getElementById("btn-fit").addEventListener("click", () => fit());
+    document.getElementById("btn-100").addEventListener("click", () => actualSize());
+    document.addEventListener("keydown", (event) => {
+      const mod = event.ctrlKey || event.metaKey;
+      if (mod && event.key === "0") { event.preventDefault(); fit(); }
+      else if (mod && event.key === "1") { event.preventDefault(); actualSize(); }
+      else if (event.key === "Escape") window.close();
+    });
+    window.addEventListener("resize", () => {
+      if (!img.hidden) fit();
+    });
+
+    if (id) {
+      img.src = `/api/image?id=${encodeURIComponent(id)}${raw ? "&raw=1" : ""}`;
+    } else {
+      empty.textContent = "没有指定图片";
+    }
+
+    // 记下主题，跟主窗口保持一致
+    try {
+      const saved = localStorage.getItem("localocr.theme");
+      if (saved) document.documentElement.dataset.theme = saved;
+    } catch {}
+  </script>
+</body>
+</html>
