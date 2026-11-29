@@ -491,13 +491,26 @@ mark { background: var(--hit); color: inherit; border-radius: 2px; }
 }
 #tabs::-webkit-scrollbar { height: 0; }
 
-#tab-list { display: flex; }
+#tab-list {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scroll-behavior: smooth;
+}
+
+#tab-list::-webkit-scrollbar { height: 3px; }
+#tab-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+#tab-list::-webkit-scrollbar-thumb:hover { background: var(--fg-faint); }
 #tab-fill { flex: 1; }
 
 .tab {
   position: relative;
   display: flex;
   align-items: center;
+  flex: 0 0 auto;
   gap: 6px;
   max-width: 220px;
   padding: 0 6px 0 12px;
@@ -728,14 +741,12 @@ body.compare #editor-host {
 }
 
 .ln {
-  height: var(--line-h);
+  min-height: var(--line-h);
   line-height: var(--line-h);
   padding-right: 10px;
   position: relative;
   white-space: nowrap;
   cursor: pointer;
-  content-visibility: auto;
-  contain-intrinsic-size: auto var(--line-h);
 }
 
 .ln:hover { color: var(--fg); }
@@ -817,17 +828,35 @@ body.compare #editor-host {
   resize: none;
   background: transparent;
   color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  overflow-x: hidden;
   font-family: var(--mono);
   font-size: var(--ed-size);
   line-height: var(--line-h);
-  white-space: pre;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
   tab-size: 4;
   caret-color: var(--accent);
   z-index: 1;
 }
 
 #editor::selection { background: rgba(37, 99, 235, .22); }
+
+/* 软换行量尺：不可见，只用来问浏览器每段折几行（和 #editor 同字体同宽） */
+.editor-probe {
+  position: absolute;
+  left: -99999px;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  font-family: var(--mono);
+  font-size: var(--ed-size);
+  line-height: var(--line-h);
+  tab-size: 4;
+}
 
 /* 词库层：与 #editor 完全同字体同内边距，文字透明，只显示未收录词的波浪线 */
 #lex-layer {
@@ -839,7 +868,8 @@ body.compare #editor-host {
   font-family: var(--mono);
   font-size: var(--ed-size);
   line-height: var(--line-h);
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
   overflow: hidden;
   color: transparent;
   pointer-events: none;

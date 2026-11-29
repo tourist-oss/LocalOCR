@@ -95,6 +95,19 @@ class App {
       handBatchMeta: $("hand-batch-meta"),
     };
 
+    // 标签页多了以后横向滚动：滚轮上下 = 左右，避免把整页顶动
+    this.el.tabs.addEventListener(
+      "wheel",
+      (event) => {
+        if (this.el.tabs.scrollWidth <= this.el.tabs.clientWidth) return;
+        const delta = Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+        if (!delta) return;
+        event.preventDefault();
+        this.el.tabs.scrollLeft += delta;
+      },
+      { passive: false }
+    );
+
     this.tabs = new Tabs(this.el.tabs, {
       onActivate: (id) => this.onTabActivate(id),
       onClose: (id) => this.onTabClose(id),
@@ -106,8 +119,8 @@ class App {
         if (this.tabs.active) this.tabs.setDirty(this.tabs.active.id, dirty);
         this.updateStatusBar();
       },
-      onCursor: (line, col, chars) => {
-        $("status-lncol").textContent = `Ln ${line}, Col ${col}`;
+      onCursor: (seg, col, chars, line) => {
+        $("status-lncol").textContent = seg ? `第 ${seg} 段 · 第 ${col} 字` : `第 ${col} 字`;
         $("status-chars").textContent = `${chars} 字`;
         this.highlightBox(line);
       },
@@ -2300,12 +2313,9 @@ class App {
     const next = list.find((item) => item.abs > at) || list[0];
     ta.focus();
     ta.setSelectionRange(next.abs, next.abs + Math.max(0, next.end - next.start));
-    const lineH = this.editor.lineHeight();
-    const viewport = Math.max(1, Math.floor(ta.clientHeight / lineH));
-    ta.scrollTop = Math.max(0, (next.line - 1 - viewport / 2) * lineH);
-    this.editor.syncScroll();
+    this.editor.scrollToLine(next.line);
     this.editor.updateCursor();
-    this.toast(`${next.reason}（${next.line} 行）`);
+    this.toast(`${next.reason}（第 ${next.line} 行）`);
   }
 
   updateLexStats(data) {
@@ -2873,10 +2883,7 @@ class App {
     const end = base + span.end;
     ta.focus();
     ta.setSelectionRange(start, end);
-    const lineH = this.editor.lineHeight();
-    const target = Math.max(0, lineIndex * lineH - ta.clientHeight / 2 + lineH);
-    ta.scrollTop = target;
-    this.editor.syncScroll();
+    this.editor.scrollToLine(hit.line || 1);
     this.editor.updateCursor();
   }
 

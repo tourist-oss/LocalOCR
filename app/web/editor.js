@@ -42,6 +42,9 @@ export class TextEditor {
     this.dirty = false;
     this._bandTimer = 0;
     this._mmTimer = 0;
+    this._layoutData = null;
+    this._layoutKey = "";
+    this._charW = new Map();
 
     this._bind();
     this.setFontSize(15);
@@ -51,6 +54,7 @@ export class TextEditor {
   // ---------------------------------------------------------------- 事件
   _bind() {
     this.ta.addEventListener("input", () => {
+      this._layoutData = null;
       this.setDirty(true);
       // 文本变了，旧的词库偏移全部失效，等重新检测
       if (this.lexHits.length) {
@@ -168,6 +172,7 @@ export class TextEditor {
     this.ta.value = page.text || "";
     this.originalText = this.ta.value;
     this.lexHits = [];
+    this._layoutData = null;
 
     this.reviewLines = new Set();
     this.strongLines = new Set();
@@ -253,6 +258,93 @@ export class TextEditor {
     return this.ta.value.split("\n").length;
   }
 
+  // ---------------------------------------------------------------- 排版
+  /** 可写宽度（内容区，去掉 padding） */
+  contentWidth() {
+    const style = getComputedStyle(this.ta);
+    const padL = parseFloat(style.paddingLeft) || 0;
+    const padR = parseFloat(style.paddingRight) || 0;
+    return Math.max(40, this.ta.clientWidth - padL - padR - 1);
+  }
+
+  /** 隐藏量尺：与正文同宽同字体，用来问浏览器「这一段折成几行」 */
+  _probe() {
+    if (!this._probeEl) {
+      this._probeEl = document.createElement("div");
+      this._probeEl.className = "editor-probe";
+      this.ta.parentElement.appendChild(this._probeEl);
+    }
+    return this._probeEl;
+  }
+
+  _measureRows(lines, width) {
+    if (!lines.length) return [];
+    const probe = this._probe();
+    const lineH = this.lineHeight();
+    const fragment = document.createDocumentFragment();
+    for (const text of lines) {
+      const row = document.createElement("div");
+      // 空段塞零宽空格，保证它至少占一行
+      row.textContent = text || "\u200b";
+      fragment.appendChild(row);
+    }
+    probe.style.width = `${width}px`;
+    probe.replaceChildren(fragment);
+    const out = new Array(lines.length);
+    for (let i = 0; i < probe.children.length; i++) {
+      const height = probe.children[i].getBoundingClientRect().height;
+      out[i] = Math.max(1, Math.round(height / lineH));
+    }
+    return out;
+  }
+
+  /**
+   * 排版结果（软换行后同一段会占多个视觉行）：
+   * wraps[i] 第 i 段占几行、tops[i] 第 i 段顶部偏移、segOf[i] 第 i 段是第几段（空段为 0）
+   */
+  layout() {
+    const width = this.contentWidth();
+    const key = `${width}|${this.fontSize}|${this.fontFamily}`;
+    if (this._layoutData && this._layoutKey === key) return this._layoutData;
+    const lineH = this.lineHeight();
+    const lines = this.ta.value.split("\n");
+    const wraps = this._measureRows(lines, width);
+    const tops = new Array(lines.length);
+    const segOf = new Array(lines.length);
+    let y = PAD_TOP;
+    let seg = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const rows = wraps[i] || 1;
+      wraps[i] = rows;
+      tops[i] = y;
+      segOf[i] = lines[i].trim() ? ++seg : 0;
+      y += rows * lineH;
+    }
+    this._layoutData = { wraps, tops, segOf, segCount: seg, height: y, lineH };
+    this._layoutKey = key;
+    return this._layoutData;
+  }
+
+  /** 第 line 段（1 基）的顶部像素 */
+  lineTop(line) {
+    const data = this.layout();
+    const index = Math.max(0, Math.min(data.tops.length - 1, line - 1));
+    return data.tops[index] || PAD_TOP;
+  }
+
+  /** 第 line 段是第几段（空段返回 0） */
+  segmentOf(line) {
+    const data = this.layout();
+    return data.segOf[Math.max(0, Math.min(data.segOf.length - 1, line - 1))] || 0;
+  }
+
+  scrollToLine(line, center = true) {
+    const top = this.lineTop(line);
+    const view = this.ta.clientHeight;
+    this.ta.scrollTop = Math.max(0, center ? top - view / 2 : top);
+    this.syncScroll();
+  }
+
   setDirty(dirty) {
     if (this.dirty === dirty) return;
     this.dirty = dirty;
@@ -261,6 +353,7 @@ export class TextEditor {
 
   setText(text, silent = false) {
     this.ta.value = text;
+    this._layoutData = null;
     if (!silent) this.setDirty(true);
     this.rebuildAll();
     this.scheduleMinimap(0);
@@ -275,13 +368,15 @@ export class TextEditor {
 
   // ---------------------------------------------------------------- 渲染
   rebuildAll() {
+    this._layoutData = null;
     this.buildGutter();
     this.buildBands();
     this.scheduleMinimap(0);
   }
 
   buildGutter() {
-    const total = this.lineCount();
+    const data = this.layout();
+    const total = data.wraps.length;
     const fragment = document.createDocumentFragment();
     this.gutterNodes = [];
     const lexLines = new Set((this.lexHits || []).map((hit) => hit.line));
@@ -291,20 +386,24 @@ export class TextEditor {
       const strong = this.strongLines.has(i);
       const acked = this.ackedLines.has(i);
       const lex = lexLines.has(i);
+      const segNo = data.segOf[i - 1];
       node.className =
         "ln" +
         (review ? " review" : "") +
         (strong ? " strong" : "") +
         (acked ? " acked" : "") +
         (lex && !acked ? " lex" : "");
-      node.textContent = String(i);
+      node.style.height = `${data.wraps[i - 1] * data.lineH}px`;
+      node.textContent = segNo ? String(segNo) : "";
       node.dataset.line = String(i);
-      // 长稿不为每一行拼 title（3000 行的字符串拼接是主要开销），只在复核行上给提示
+      node.dataset.seg = String(segNo);
+      // 长稿不为每一段拼 title（几千段的字符串拼接是主要开销），只在复核段上给提示
       if (total <= 400 || review || strong || lex) {
         const score = this.lineScores[i - 1];
         const scoreText = typeof score === "number" ? ` · 置信度 ${score.toFixed(2)}` : "";
         const lexText = lex ? " · 有未收录词" : "";
-        node.title = `第 ${i} 行${scoreText}${lexText}（${acked ? "已核对，右键可恢复" : "右键可标记为已核对"}）`;
+        const segText = segNo ? `第 ${segNo} 段` : "空段";
+        node.title = `${segText}${scoreText}${lexText}（${acked ? "已核对，右键可恢复" : "右键可标记为已核对"}）`;
       }
       fragment.appendChild(node);
       this.gutterNodes.push(node);
@@ -315,11 +414,11 @@ export class TextEditor {
   }
 
   buildBands() {
-    const lineH = this.lineHeight();
-    const total = this.lineCount();
+    const data = this.layout();
+    const total = data.wraps.length;
     this.highlight.textContent = "";
     const sizer = document.createElement("div");
-    sizer.style.height = `${total * lineH + PAD_TOP}px`;
+    sizer.style.height = `${data.height}px`;
     sizer.style.width = "1px";
     this.highlight.appendChild(sizer);
 
@@ -329,7 +428,8 @@ export class TextEditor {
       if (line < 1 || line > total) continue;
       const band = document.createElement("div");
       band.className = "band" + (this.strongLines.has(line) ? " strong" : "");
-      band.style.top = `${PAD_TOP + (line - 1) * lineH}px`;
+      band.style.top = `${data.tops[line - 1]}px`;
+      band.style.height = `${data.wraps[line - 1] * data.lineH}px`;
       this.highlight.appendChild(band);
       this.bands.push(band);
     }
@@ -583,6 +683,8 @@ export class TextEditor {
   }
 
   refit() {
+    this._layoutData = null;
+    this._layoutKey = "";
     this.buildBands();
     this.buildGutter();
     this.scheduleMinimap(0);
@@ -591,6 +693,8 @@ export class TextEditor {
   // ---------------------------------------------------------------- 外观
   setFontSize(px) {
     this.fontSize = px;
+    this._charW = new Map();
+    this._layoutData = null;
     const lineH = Math.max(16, Math.round(px * 1.6));
     document.documentElement.style.setProperty("--ed-size", `${px}px`);
     document.documentElement.style.setProperty("--line-h", `${lineH}px`);
@@ -599,6 +703,8 @@ export class TextEditor {
 
   setFontFamily(kind) {
     this.fontFamily = kind;
+    this._charW = new Map();
+    this._layoutData = null;
     const mono = '"Cascadia Mono", "Consolas", "Microsoft YaHei UI", monospace';
     const sans = '"Microsoft YaHei UI", "Segoe UI", sans-serif';
     document.documentElement.style.setProperty("--mono", kind === "sans" ? sans : mono);
@@ -618,13 +724,13 @@ export class TextEditor {
     const before = text.slice(0, index);
     const line = before.split("\n").length;
     const col = index - before.lastIndexOf("\n");
-    return { line, col, index };
+    return { line, seg: this.segmentOf(line), col, index };
   }
 
   updateCursor() {
-    const { line, col, index } = this.position();
+    const { line, seg, col, index } = this.position();
     const chars = this.ta.value.replace(/\s/g, "").length;
-    this.onCursor(line, col, chars);
+    this.onCursor(seg, col, chars, line);
   }
 
   gotoLine(line) {
@@ -633,24 +739,18 @@ export class TextEditor {
     const lines = this.ta.value.split("\n");
     let index = 0;
     for (let i = 0; i < target - 1; i++) index += lines[i].length + 1;
-    const lineH = this.lineHeight();
     this.ta.focus();
     this.ta.setSelectionRange(index, index + (lines[target - 1] || "").length);
-    const viewport = this.ta.clientHeight / lineH;
-    this.ta.scrollTop = Math.max(0, (target - 1 - viewport / 2) * lineH);
-    this.syncScroll();
+    this.scrollToLine(target);
     this.updateCursor();
   }
 
   gotoOffset(start, end) {
-    const lineH = this.lineHeight();
     this.ta.focus();
     this.ta.setSelectionRange(start, end);
     const before = this.ta.value.slice(0, start);
-    const lineIndex = before.split("\n").length - 1;
-    const viewport = this.ta.clientHeight / lineH;
-    this.ta.scrollTop = Math.max(0, (lineIndex - viewport / 2) * lineH);
-    this.syncScroll();
+    const lineIndex = before.split("\n").length;
+    this.scrollToLine(lineIndex);
     this.updateCursor();
   }
 
