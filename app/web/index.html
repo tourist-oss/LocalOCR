@@ -575,14 +575,19 @@
     <button class="lr-pause" id="lr-undo" type="button" title="撤销本页上一次替换">撤销</button>
     <button class="lr-pause" id="lr-pause" type="button" title="暂停（Esc），改完别处按 Ctrl+Alt+K 继续">暂停</button>
   </div>
-  <div class="lr-context" id="lr-context"></div>
-  <div class="lr-actions" id="lr-actions"></div>
-  <div class="lr-edit">
-    <input id="lr-input" type="text" autocomplete="off" spellcheck="false"
-           placeholder="直接输入正确写法，Enter 替换（留空回车＝保留不动）">
-    <button class="lr-act primary" id="lr-apply" type="button">替换</button>
+  <div class="lr-ctx">
+    <div class="lr-ctx-meta">
+      <span id="lr-line">第 1 段</span>
+      <span id="lr-ctx-state">原文，可直接改</span>
+    </div>
+    <textarea id="lr-context" rows="1" autocomplete="off" spellcheck="false"
+              placeholder="这一段的原文"></textarea>
   </div>
-  <div class="lr-hint">↑↓ 选择 · Enter 确认 · 输入框里打任意字都能替换 · Ctrl+Alt+K 继续 · Esc 暂停</div>
+  <div class="lr-actions" id="lr-actions"></div>
+  <div class="lr-ctx-foot">
+    <button class="lr-act primary" id="lr-apply" type="button" title="把上面改过的整段写回正文（Enter）">替换整段</button>
+  </div>
+  <div class="lr-hint">Enter 确认 · 直接改上面的原文再回车＝整段替换 · Tab 换按钮 · Ctrl+Alt+K 继续 · Esc 暂停</div>
 </div>
 
 <div id="palette" hidden>

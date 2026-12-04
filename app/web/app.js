@@ -2811,17 +2811,15 @@ class App {
     const lines = ta.value.split("\n");
     const span = this.lexHitSpan(hit);
     const lineText = lines[(hit.line || 1) - 1] || "";
-    const left = lineText.slice(0, span.start);
-    const right = lineText.slice(span.end);
-    const context = $("lr-context");
-    context.textContent = "";
-    const before = document.createElement("span");
-    before.textContent = left.length > 14 ? `…${left.slice(-14)}` : left;
-    const mark = document.createElement("mark");
-    mark.textContent = span.text;
-    const after = document.createElement("span");
-    after.textContent = right.length > 14 ? `${right.slice(0, 14)}…` : right;
-    context.append(before, mark, after);
+    // 整段原文放进可编辑框：用户想直接改字就改这里，改完回车整段写回正文
+    this.lexLine = { line: hit.line || 1, base: lineText };
+    const ctx = $("lr-context");
+    ctx.value = lineText;
+    ctx.classList.remove("dirty");
+    $("lr-line").textContent = `第 ${hit.line || 1} 段`;
+    $("lr-ctx-state").textContent = "原文，可直接改";
+    ctx.title = span.text ? `原文里标红的是「${span.text}」` : "";
+    this.autoGrowContext();
 
     const remaining = (this.lexHits || []).filter(
       (h) => !this.lexReview.skip.has(this.lexReviewKey(h)),
@@ -2866,12 +2864,15 @@ class App {
     });
     this.lexReview.buttons = buttons;
     this.lexReview.index = 0;
-    const input = $("lr-input");
-    if (input) {
-      input.value = "";
-      input.placeholder = `输入正确写法后回车替换「${span.text}」（留空回车＝保留不动）`;
-    }
     this.focusLexReviewHit(hit);
+  }
+
+  /** 上下文框按内容自适应高度（最多 140px，超出内部滚） */
+  autoGrowContext() {
+    const ctx = $("lr-context");
+    if (!ctx) return;
+    ctx.style.height = "auto";
+    ctx.style.height = `${Math.min(ctx.scrollHeight, 140)}px`;
   }
 
   setLexReviewIndex(index) {
@@ -2893,10 +2894,15 @@ class App {
     const span = this.lexHitSpan(hit);
     const start = base + span.start;
     const end = base + span.end;
-    ta.focus();
     ta.setSelectionRange(start, end);
     this.editor.scrollToLine(hit.line || 1);
     this.editor.updateCursor();
+    // 焦点给编辑框（用户多半是要改这一段的字），并在框里选中标红的词
+    const ctx = $("lr-context");
+    if (ctx) {
+      ctx.focus({ preventScroll: true });
+      ctx.setSelectionRange(span.start, span.end);
+    }
   }
 
   async reviewAdd(hit) {
@@ -2920,25 +2926,52 @@ class App {
     if (this.lexReview && this.lexReview.active) this.showLexReviewItem();
   }
 
-  /** 手动替换：候选都不对时，直接把正文里这一段改成输入的内容 */
-  async applyLexManual() {
-    const input = $("lr-input");
+  /** 整段替换：把编辑框里的那一整段写回正文（= 手动改） */
+  async applyContextEdit() {
     const hit = this.currentLexReviewHit();
-    if (!hit || !input) return;
-    const value = (input.value || "").trim();
-    const span = this.lexHitSpan(hit);
-    if (!value) {
+    const ctx = $("lr-context");
+    if (!hit || !ctx || !this.lexLine) return;
+    const value = ctx.value;
+    const base = this.lexLine.base;
+    if (value === base) {
       this.reviewSkip(hit);
       return;
     }
-    if (value === span.text) {
-      this.toast("和原文一样，没改");
-      this.reviewSkip(hit);
+    if (!value.trim()) {
+      this.toast("整段不能改成空的；不想改就点「保留不动」", true);
       return;
     }
-    await this.applyLexFixAt(hit, value, { manual: true });
-    input.value = "";
-    input.focus();
+    const ta = this.editor.ta;
+    const lines = ta.value.split("\n");
+    const lineIndex = this.lexLine.line - 1;
+    if (lineIndex < 0 || lineIndex >= lines.length) {
+      this.toast("定位不到这一段了，刷新一下再试", true);
+      return;
+    }
+    let start = 0;
+    for (let i = 0; i < lineIndex; i += 1) start += lines[i].length + 1;
+    const end = start + base.length;
+    if (ta.value.slice(start, end) !== base) {
+      this.toast("正文在这一段之后被改过了，先刷新再校对", true);
+      return;
+    }
+    ta.setRangeText(value, start, end, "end");
+    this.lexHistoryOf(this.currentId).push({
+      pageId: this.currentId,
+      line: this.lexLine.line,
+      start: 0,
+      end: base.length,
+      before: base,
+      after: value,
+      manual: true,
+    });
+    this._lexApplying = true;
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    this._lexApplying = false;
+    await this.saveCurrent(true);
+    await this.refreshLexicon(this.currentId);
+    if (this.lexReview && this.lexReview.active) this.showLexReviewItem();
+    this.toast("已替换整段（「撤销」可回退）");
   }
 
   /** 某页的替换历史（懒建） */
@@ -3057,20 +3090,26 @@ class App {
   /** 旧实现保留位置占位（已被上面的新实现替代） */
   onLexReviewKey(event) {
     if (!this.lexReview || !this.lexReview.active) return false;
-    const input = $("lr-input");
-    if (input && document.activeElement === input) {
-      // 输入框里：Enter 用输入内容替换，Esc 清空后交给浮条
-      if (event.key === "Enter") {
+    const ctx = $("lr-context");
+    if (ctx && document.activeElement === ctx) {
+      // 上下文里：改过字 → Enter 整段写回；没改 → Enter 执行选中的候选按钮
+      if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
         event.stopPropagation();
-        void this.applyLexManual();
+        const dirty = Boolean(this.lexLine) && ctx.value !== this.lexLine.base;
+        if (dirty) {
+          void this.applyContextEdit();
+        } else {
+          const btn = this.lexReview.buttons[this.lexReview.index];
+          if (btn) void btn.run();
+        }
         return true;
       }
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        input.value = "";
-        input.blur();
+        this.showLexReviewItem();
+        ctx.blur();
         this.pauseLexReview();
         return true;
       }
@@ -6213,13 +6252,15 @@ class App {
     $("status-lex").addEventListener("click", () => void this.startLexReview(false));
     $("lr-pause").addEventListener("click", () => this.pauseLexReview());
     $("lr-undo").addEventListener("click", () => void this.undoLexStep());
-    $("lr-apply").addEventListener("click", () => void this.applyLexManual());
-    $("lr-input").addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        event.stopPropagation();
-        void this.applyLexManual();
-      }
+    $("lr-apply").addEventListener("click", () => void this.applyContextEdit());
+    // 上下文框：改动状态 + 自适应高度
+    $("lr-context").addEventListener("input", () => {
+      const ctx = $("lr-context");
+      const dirty = Boolean(this.lexLine) && ctx.value !== this.lexLine.base;
+      ctx.classList.toggle("dirty", dirty);
+      $("lr-ctx-state").textContent = dirty ? "已修改，回车写回" : "原文，可直接改";
+      $("lr-ctx-state").classList.toggle("dirty", dirty);
+      this.autoGrowContext();
     });
     $("btn-lex-review").addEventListener("click", () => {
       $("lex-dialog").hidden = true;

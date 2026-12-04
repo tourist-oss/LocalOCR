@@ -822,7 +822,8 @@ body.compare #editor-host {
   width: 100%;
   height: 100%;
   margin: 0;
-  padding: 8px 12px;
+  /* 底部留白：滚到最后一段还能继续往下滚，末段不贴底 */
+  padding: 8px 12px 45vh;
   border: 0;
   outline: none;
   resize: none;
@@ -1259,25 +1260,38 @@ kbd {
   cursor: pointer;
 }
 .lr-pause:hover { color: var(--fg); border-color: var(--accent); }
-.lr-context {
-  margin: 8px 0 9px;
+/* 上下文：整段可直接编辑（改完回车＝整段写回正文） */
+.lr-ctx { margin: 8px 0 9px; }
+.lr-ctx-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+  color: var(--fg-faint);
+  font-size: 11px;
+}
+.lr-ctx-meta .dirty { color: #b45309; }
+#lr-context {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 30px;
+  max-height: 140px;
   padding: 6px 8px;
+  border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-2);
+  color: var(--fg);
   font-family: var(--mono);
   font-size: var(--ed-size);
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-all;
-  max-height: 76px;
-  overflow: auto;
+  resize: none;
+  overflow-y: auto;
 }
-.lr-context mark {
-  background: rgba(217, 72, 15, .18);
-  color: inherit;
-  border-radius: 2px;
-  text-decoration: underline wavy var(--lex-mark);
-}
+#lr-context:focus { outline: none; border-color: var(--accent); background: var(--bg); }
+#lr-context.dirty { border-color: #f59f00; }
 .lr-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .lr-act {
   padding: 3px 10px;
@@ -1294,25 +1308,12 @@ kbd {
   background: rgba(37, 99, 235, .14);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
-/* 手动替换：候选都不对时直接打正确写法 */
-.lr-edit {
+/* 整段替换按钮单独一行，跟上面的候选按钮分开 */
+.lr-ctx-foot {
   display: flex;
-  gap: 6px;
+  justify-content: flex-end;
   margin-top: 8px;
 }
-.lr-edit input {
-  flex: 1;
-  min-width: 0;
-  padding: 5px 9px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--fg);
-  font-family: var(--mono);
-  font-size: 13px;
-}
-.lr-edit input:focus { border-color: var(--accent); outline: none; }
-.lr-edit .lr-act { flex: none; }
 .lr-act.primary { color: var(--accent); }
 .lr-tag {
   margin-left: 6px;

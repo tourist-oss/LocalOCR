@@ -89,7 +89,8 @@ def ensure_image() -> str:
 
 
 def main():
-    for stale in (ROOT / "projects").glob("v5-e2e*"):
+    print("DATA ROOT:", server.PROJECTS_DIR)
+    for stale in Path(server.PROJECTS_DIR).glob("v5-e2e*"):
         shutil.rmtree(stale, ignore_errors=True)
     state = server.AppState()
     httpd, port = server.start_server(PORT, state)
@@ -177,11 +178,13 @@ def main():
     status, snap = request("GET", "/api/state")
     check(snap["drafts"] == [], "drafts removed with chapter")
 
-    texts = sorted(p.name for p in (ROOT / "projects" / slug / "texts").glob("d*.txt"))
+    texts = sorted(
+        p.name for p in (Path(server.PROJECTS_DIR) / slug / "texts").glob("d*.txt")
+    )
     check(texts == [], "draft texts cleaned up")
 
     httpd.shutdown()
-    shutil.rmtree(ROOT / "projects" / slug, ignore_errors=True)
+    shutil.rmtree(Path(server.PROJECTS_DIR) / slug, ignore_errors=True)
     shutil.rmtree(ROOT / "exports" / "v5-e2e", ignore_errors=True)
 
     # ------------------------------------------------------------ 大纲（P3）
@@ -295,7 +298,7 @@ def main():
 
     oreq("POST", "/api/rules", {"rules": []})
     o_httpd.shutdown()
-    shutil.rmtree(ROOT / "projects" / "v5-e2e-outline", ignore_errors=True)
+    shutil.rmtree(Path(server.PROJECTS_DIR) / "v5-e2e-outline", ignore_errors=True)
 
     if FAILED:
         print("FAILED:", len(FAILED))
@@ -306,5 +309,51 @@ def main():
     return 0
 
 
+def _tree_digest(root):
+    import hashlib
+
+    h = hashlib.sha256()
+    if not root.is_dir():
+        return "missing"
+    for item in sorted(root.rglob("*")):
+        if item.is_file():
+            h.update(str(item.relative_to(root)).encode("utf-8"))
+            h.update(item.read_bytes())
+    return h.hexdigest()
+
+
+def _guard_real_projects():
+    """Back up the real projects dir and return (snapshot, digest).
+
+    The e2e is supposed to run against a temp data dir; if anything still
+    touches the real one, we put it back byte-for-byte afterwards.
+    """
+    real = ROOT / "projects"
+    if not real.is_dir():
+        return None, "missing"
+    snap = Path(tempfile.mkdtemp(prefix="localocr-guard-")) / "projects"
+    shutil.copytree(real, snap)
+    return snap, _tree_digest(real)
+
+
+def _restore_guarded(snap, digest):
+    real = ROOT / "projects"
+    if snap is None: 
+        return
+    now = _tree_digest(real)
+    if now == digest:
+        shutil.rmtree(snap.parent, ignore_errors=True)
+        return
+    print("WARNING: real projects/ changed during test; restoring backup")
+    shutil.rmtree(real, ignore_errors=True)
+    shutil.copytree(snap, real)
+    shutil.rmtree(snap.parent, ignore_errors=True)
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    _snap, _digest = _guard_real_projects()
+    try:
+        code = main()
+    finally:
+        _restore_guarded(_snap, _digest)
+    sys.exit(code)
