@@ -131,4 +131,156 @@ export class ProjectFeature {
     }
   }
 
+  openTreeMenu(node, x, y) {
+    const structure = this.snapshot?.structure || { volumes: [], chapters: [] };
+    const volumes = structure.volumes || [];
+    const chapters = structure.chapters || [];
+    const kind = node.kind || "root";
+    const vol = volumes.find((v) => v.id === node.id);
+    const chap = chapters.find((c) => c.id === node.id);
+    const hasChapter = chapters.length > 0;
+    const items = [];
+
+    if (kind === "root" || kind === "body") {
+      items.push(
+        { label: "新建卷…", run: () => this.newVolume() },
+        { label: "新建章…", run: () => this.newChapter(), disabled: !volumes.length },
+        {
+          label: "新建一稿…",
+          run: () => this.newTextPage(node.kind === "body" ? "" : ""),
+          disabled: !hasChapter,
+        },
+        { separator: true },
+        { label: "导入 txt 成一稿…", run: () => this.importTxt() },
+        { label: "按大纲批量建章…", run: () => this.outlineFromFile() }
+      );
+      if (kind === "root") {
+        items.push(
+          { separator: true },
+          { label: "新建随手记…", run: () => this.newAsset("note") },
+          { label: "新建脑图…", run: () => this.newAsset("map") },
+          { label: "从磁盘添加资料…", run: () => this.addAssets() },
+          { label: "刷新", run: () => { this.lastRev = 0; this.refresh(); } },
+          { label: "切换 / 新建项目…", run: () => this.toggleProjectSwitch() },
+          { label: "关闭项目", run: () => this.closeProject(), disabled: !this.snapshot?.project }
+        );
+      }
+    } else if (kind === "vol" && vol) {
+      items.push(
+        { label: `在「${vol.title}」下新建章…`, run: () => this.newChapter(vol.id) },
+        { label: "重命名这一卷…", run: () => this.renameVolume(vol) },
+        { separator: true },
+        { label: "删除这一卷", run: () => this.deleteVolume(vol) }
+      );
+    } else if (kind === "chap" && chap) {
+      items.push(
+        { label: "新建一稿…", run: () => this.newTextPage(chap.id) },
+        { label: "导入 txt 到这一章…", run: () => this.importTxt(chap.id) },
+        { separator: true },
+        { label: "重命名这一章…", run: () => this.renameChapter(chap) },
+        { label: "删除这一章…", run: () => this.deleteChapter(chap) }
+      );
+    } else if (kind === "outline" || kind === "maps" || kind === "notes") {
+      items.push(
+        { label: "新建脑图…", run: () => this.newAsset("map") },
+        { label: "新建随手记…", run: () => this.newAsset("note") },
+        { separator: true },
+        { label: "从磁盘添加已有文件…", run: () => this.addAssets() },
+        { label: "打开资料文件夹", run: () => this.revealAssets() }
+      );
+    } else {
+      return;
+    }
+    this.menu.open(x, y, items);
+  }
+
+  async newAsset(kind) {
+    const isMap = kind === "map";
+    const title = window.prompt(isMap ? "新建脑图（文件名）" : "新建随手记（文件名）", isMap ? "人物关系" : "灵感记录");
+    if (title == null || !title.trim()) return;
+    try {
+      const result = await api.assetNew(title.trim(), kind);
+      this.lastRev = 0;
+      await this.refresh();
+      this.toast(`已新建${isMap ? "脑图" : "随手记"}：${result.name || title.trim()}`);
+    } catch (error) {
+      this.toast(error.message, true);
+    }
+  }
+
+  async revealAssets() {
+    const project = this.snapshot?.project;
+    if (!project) {
+      this.toast("先打开一个项目", true);
+      return;
+    }
+    try {
+      await api.openPath(`D:/LocalOCR/projects/${project.slug}/assets`);
+    } catch (error) {
+      this.toast(error.message, true);
+    }
+  }
+
+  async renameVolume(vol) {
+    const title = window.prompt("卷名", vol.title || "");
+    if (title == null || !title.trim()) return;
+    try {
+      await api.volumeRename(vol.id, title.trim());
+      this.lastRev = 0;
+      await this.refresh();
+    } catch (error) {
+      this.toast(error.message, true);
+    }
+  }
+
+  async deleteVolume(vol) {
+    if (!window.confirm(`删除「${vol.title}」？卷里还有章的话会被拒绝。`)) return;
+    try {
+      await api.volumeDelete(vol.id);
+      this.lastRev = 0;
+      await this.refresh();
+      this.toast("已删除这一卷");
+    } catch (error) {
+      this.toast(error.message, true);
+    }
+  }
+
+  async renameChapter(chap) {
+    const title = window.prompt("章名", chap.title || "");
+    if (title == null || !title.trim()) return;
+    try {
+      await api.chapterRename(chap.id, title.trim());
+      this.lastRev = 0;
+      await this.refresh();
+    } catch (error) {
+      this.toast(error.message, true);
+    }
+  }
+
+  async deleteChapter(chap) {
+    try {
+      await api.chapterDelete(chap.id, false);
+      this.lastRev = 0;
+      await this.refresh();
+      this.toast("已删除这一章");
+    } catch (error) {
+      const message = error.message || "删除失败";
+      if (!window.confirm(`${message}\n\n要连同里面的草稿一起删掉吗？`)) return;
+      try {
+        await api.chapterDelete(chap.id, true);
+        this.lastRev = 0;
+        await this.refresh();
+        this.toast("已连同草稿一起删除");
+      } catch (inner) {
+        this.toast(inner.message, true);
+      }
+    }
+  }
+
+  toggleProjectSwitch() {
+    const panel = $("proj-switch");
+    if (!panel) return;
+    panel.hidden = !panel.hidden;
+    if (!panel.hidden) this.refreshProjects();
+  }
 }

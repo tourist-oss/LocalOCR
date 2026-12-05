@@ -35,7 +35,8 @@ app/web/
 │  ├─ constants.js          MERGE_TAB_ID / OUTLINE_TAB_ID / LEAF_COLORS / STATUS_LABEL
 │  ├─ events.js             createBus（事件总线）
 │  ├─ store.js              createStore（共享状态）
-│  ├─ registry.js           applyFeature / createRegistry
+│  ├─ registry.js           applyFeature / createRegistry / installStats
+│  ├─ selfcheck.js          runSelfCheck（启动自检）
 │  └─ context.js            createContext（给插件的受控入口）
 ├─ services/
 │  ├─ http/                 后端业务接口，按域拆
@@ -61,11 +62,28 @@ app/web/
 │  ├─ documents/{index,tools,batch,review-nav}.js
 │  ├─ lexicon/{index,format,review}.js
 │  ├─ writing/index.js
-│  └─ project/{index,merge}.js
+│  ├─ project/{index,merge}.js
+│  └─ bindings/             事件绑定按域拆（每个文件一个 bindXxx 方法组）
+│     ├─ view.js            bindActivityBar / bindSplitters / bindWindowResize
+│     ├─ manuscript.js      bindDocToolbar / bindDropFiles
+│     ├─ welcome.js         bindWelcome
+│     ├─ batch.js           bindBatchBar
+│     ├─ project.js         bindProjectPanel / bindMergePanel
+│     ├─ settings.js        bindSettingsPanel
+│     ├─ documents.js       bindImagePane / bindContextMenus / bindOutputPanel
+│     ├─ review.js          bindReviewBar
+│     ├─ search.js          bindFindBar
+│     └─ shortcuts.js       bindShortcuts
 └─ shell/
    ├─ app.js                App 核心
-   └─ bindings.js           所有 DOM 事件绑定（bind）
+   └─ bindings.js           聚合器：按原顺序调用上面 16 个 bindXxx()
 ```
+
+启动自检（`core/selfcheck.js`）在 `app.init()` 之后跑一遍，把三类问题直接打到控制台：
+
+- `el.xxx` 为 null —— `index.html` 缺 id；
+- 原型方法体里 `this.foo(...)` 却没有 `foo` —— 拆分/迁移漏方法（新分支曾漏了 12 个）；
+- 某特性安装了 0 个方法 —— 文件没提交或导出改名。
 
 导入约定：
 

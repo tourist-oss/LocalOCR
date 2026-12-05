@@ -4,6 +4,7 @@ import { createRegistry } from "./core/registry.js";
 import { createBus } from "./core/events.js";
 import { createStore } from "./core/store.js";
 import { createContext } from "./core/context.js";
+import { runSelfCheck } from "./core/selfcheck.js";
 import { App } from "./shell/app.js";
 import { api } from "./services/index.js";
 
@@ -32,6 +33,16 @@ import { ViewFeature } from "./ui/view.js";
 import { CommandsFeature } from "./features/commands.js";
 import { ToastFeature } from "./ui/toast.js";
 import { BindingsFeature } from "./shell/bindings.js";
+import { ViewBindings } from "./features/bindings/view.js";
+import { ManuscriptBindings } from "./features/bindings/manuscript.js";
+import { WelcomeBindings } from "./features/bindings/welcome.js";
+import { BatchBindings } from "./features/bindings/batch.js";
+import { ProjectBindings } from "./features/bindings/project.js";
+import { SettingsBindings } from "./features/bindings/settings.js";
+import { DocumentsBindings } from "./features/bindings/documents.js";
+import { ReviewBindings } from "./features/bindings/review.js";
+import { SearchBindings } from "./features/bindings/search.js";
+import { ShortcutsBindings } from "./features/bindings/shortcuts.js";
 
 const registry = createRegistry();
 registry
@@ -59,6 +70,16 @@ registry
   .registerFeature("view", ViewFeature)
   .registerFeature("commands", CommandsFeature)
   .registerFeature("toast", ToastFeature)
+  .registerFeature("bindings.view", ViewBindings)
+  .registerFeature("bindings.manuscript", ManuscriptBindings)
+  .registerFeature("bindings.welcome", WelcomeBindings)
+  .registerFeature("bindings.batch", BatchBindings)
+  .registerFeature("bindings.project", ProjectBindings)
+  .registerFeature("bindings.settings", SettingsBindings)
+  .registerFeature("bindings.documents", DocumentsBindings)
+  .registerFeature("bindings.review", ReviewBindings)
+  .registerFeature("bindings.search", SearchBindings)
+  .registerFeature("bindings.shortcuts", ShortcutsBindings)
   .registerFeature("bindings", BindingsFeature);
 
 registry.installInto(App);
@@ -71,7 +92,9 @@ app.store = createStore({});
 app.ctx = createContext(app);
 window.__app = app;
 
-app.init().catch((error) => {
-  console.error(error);
-  document.body.innerHTML = `<pre style="padding:24px;font:13px monospace">启动失败：${error.message}</pre>`;
-});
+app.init()
+  .then(() => runSelfCheck(app))
+  .catch((error) => {
+    console.error(error);
+    document.body.innerHTML = `<pre style="padding:24px;font:13px monospace">启动失败：${error.message}</pre>`;
+  });

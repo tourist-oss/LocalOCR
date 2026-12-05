@@ -545,4 +545,67 @@ export class DocumentToolsFeature {
     await this.refresh();
   }
 
+  isEdited(id) {
+    const row = (this.snapshot?.pages || []).find((page) => page.id === id);
+    return Boolean(row && row.edited);
+  }
+  askReocrMode(editedCount) {
+    if (!editedCount) return Promise.resolve("overwrite");
+    const dialog = $("reocr-dialog");
+    $("reocr-hint").textContent =
+      `这 ${editedCount} 页里有你改过的文本，先选一种方式：`;
+    dialog.hidden = false;
+    const radios = dialog.querySelectorAll('input[name="reocr-mode"]');
+    radios[0].checked = true;
+    return new Promise((resolve) => {
+      const finish = (value) => {
+        dialog.hidden = true;
+        $("btn-reocr-cancel").removeEventListener("click", onCancel);
+        $("btn-reocr-run").removeEventListener("click", onRun);
+        resolve(value);
+      };
+      const onCancel = () => finish(null);
+      const onRun = () => {
+        const picked = dialog.querySelector('input[name="reocr-mode"]:checked');
+        finish(picked ? picked.value : "keep");
+      };
+      $("btn-reocr-cancel").addEventListener("click", onCancel);
+      $("btn-reocr-run").addEventListener("click", onRun);
+    });
+  }
+  async reocrCurrent() {
+    if (!this.currentId) return;
+    await this.saveCurrent(true);
+    const mode = await this.askReocrMode(this.isEdited(this.currentId) ? 1 : 0);
+    if (!mode) return;
+    try {
+      await api.retry([this.currentId], mode === "keep", mode === "overwrite");
+      this.toast(mode === "keep" ? "已重新排队：保留你的文本，只重建框" : "已重新排队识别这一页");
+      this.lastRev = 0;
+      await this.refresh();
+    } catch (error) {
+      this.toast(error.message, true);
+    }
+  }
+  async relinkCurrent() {
+    if (!this.currentId) return;
+    const path = await pickImage();
+    if (!path) return;
+    const oldId = this.currentId;
+    try {
+      const result = await api.relink(oldId, path);
+      this.toast(result.message || "已重新指定图片");
+      // 换图后页 id 会变（按路径哈希），旧标签要换成新 id，否则再点就是 404
+      const newId = result.id || oldId;
+      this.lastRev = 0;
+      if (newId !== oldId) {
+        this.tabs.close(oldId);
+        this.currentId = null;
+      }
+      await this.refresh();
+      if (newId !== oldId) await this.openDoc(newId);
+    } catch (error) {
+      this.toast(error.message, true);
+    }
+  }
 }

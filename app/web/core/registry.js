@@ -1,7 +1,12 @@
 // 特性注册表：主窗口负责加载并安装功能模块，也是未来插件的入口。
 // 每个特性是一个类（方法混入 App 原型），或一个 { mount/unmount } 对象。
-export function applyFeature(Target, Feature) {
-  if (!Feature) return;
+
+// 安装统计：留给启动自检用（哪个特性一个方法都没贡献，通常意味着文件缺失）。
+export const installStats = new Map();
+
+export function applyFeature(Target, Feature, name = "?") {
+  if (!Feature) return 0;
+  let added = 0;
   if (typeof Feature === "function" && Feature.prototype) {
     for (const key of Object.getOwnPropertyNames(Feature.prototype)) {
       if (key === "constructor") continue;
@@ -10,12 +15,17 @@ export function applyFeature(Target, Feature) {
         key,
         Object.getOwnPropertyDescriptor(Feature.prototype, key)
       );
+      added += 1;
     }
-    return;
+    installStats.set(name, added);
+    return added;
   }
   if (typeof Feature.install === "function") {
     Feature.install(Target);
+    added = 1;
   }
+  installStats.set(name, added);
+  return added;
 }
 
 export function createRegistry() {
@@ -37,7 +47,7 @@ export function createRegistry() {
       return this;
     },
     installInto(Target) {
-      for (const Feature of features.values()) applyFeature(Target, Feature);
+      for (const [name, Feature] of features) applyFeature(Target, Feature, name);
       return this;
     },
     commands: () => commands,

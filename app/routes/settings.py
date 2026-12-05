@@ -3,6 +3,8 @@
 # 因此不会循环导入。
 from routes import route
 from server import *  # noqa: F401,F403
+# 星号导入不会带下划线开头的名字，这里显式取一下。
+from server import _clean_rules  # noqa: F401
 
 
 @route("GET", "/api/settings")
