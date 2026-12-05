@@ -110,8 +110,12 @@
             <option value="medium">medium（3–5 秒/张，更准）</option>
             <option value="hand">hand（PP-OCRv5 server，5–10 秒/张，潦草手写）</option>
             <option value="tiny">tiny（最快，精度低）</option>
+            <option value="hunyuan" data-vlm data-label="hunyuan · 混元 VLM（手写最准，约 20 秒/页）">hunyuan · 混元 VLM（手写最准，约 20 秒/页）</option>
+            <option value="glm" data-vlm data-label="glm · GLM VLM（行框最稳，约 26 秒/页）">glm · GLM VLM（行框最稳，约 26 秒/页）</option>
+            <option value="dots" data-vlm data-label="dots · dots VLM（最通顺但最慢）">dots · dots VLM（最通顺但最慢）</option>
           </select>
         </label>
+        <p class="hint" id="vlm-hint" hidden></p>
         <label class="field"><span>字号 <b id="set-font-val">15</b>px</span>
           <input id="set-font" type="range" min="10" max="28" step="1" value="15">
         </label>
@@ -665,6 +669,9 @@
           <option value="medium">medium · 准</option>
           <option value="hand">hand · 手写</option>
           <option value="tiny">tiny · 极快</option>
+          <option value="hunyuan" data-vlm data-label="hunyuan · 混元">hunyuan · 混元</option>
+          <option value="glm" data-vlm data-label="glm · GLM">glm · GLM</option>
+          <option value="dots" data-vlm data-label="dots · dots">dots · dots</option>
         </select>
       </div>
       <div class="side-toolbar">

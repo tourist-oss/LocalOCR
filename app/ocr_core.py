@@ -33,7 +33,14 @@ TIERS = {
     "small": ("均衡", "默认模型，印刷体/规整手写，速度与精度平衡"),
     "medium": ("精准", "较大模型，潦草手写更稳；CPU 上小图约 3 秒/张、大图约 5 秒/张（首次多约 5 秒初始化）"),
     "hand": ("手写", "PP-OCRv5 server 模型：行框更细、连笔更容易断开认得准；CPU 上每页 5–10 秒"),
+    # VLM 精修档：走 llama.cpp 本地推理，模型在 models/vlm/ 下，未下载时由前端置灰
+    "hunyuan": ("混元 VLM", "精修档：HunyuanOCR 1B，手写质量与速度最好；CPU 上每页约 20 秒（首次要起服务约 5 秒）"),
+    "glm": ("GLM VLM", "精修档：GLM-OCR 0.9B，行框最稳；CPU 上每页约 26 秒"),
+    "dots": ("dots VLM", "精修档：dots.ocr 1.7B，整页转写通顺但最慢；CPU 上每页约 46 秒"),
 }
+
+# 这些档位不加载 RapidOCR，改走 app/vlm.py（见 recognize 里的分支）
+VLM_TIERS = ("hunyuan", "glm", "dots")
 
 # 需要显式指定模型版本/类型的档位（其余档位按名字映射 ModelType.<大写的档位>）
 # 键是 RapidOCR 的配置项，值用 (OCRVersion 名, ModelType 名) 表示，加载时再取枚举
@@ -261,9 +268,16 @@ class Line:
     score: float
     # [x1, y1, x2, y2]，识别输入图的像素坐标（见 to_bbox）
     box: list = field(default_factory=list)
+    # VLM 档位专有：逐字符概率与「不确定字符」下标（相对 text）
+    chars: list = field(default_factory=list)
+    uncertain: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        return {"text": self.text, "score": round(self.score, 4), "box": self.box}
+        data = {"text": self.text, "score": round(self.score, 4), "box": self.box}
+        if self.chars:
+            data["chars"] = self.chars
+            data["uncertain"] = list(self.uncertain)
+        return data
 
 
 @dataclass
@@ -372,6 +386,9 @@ class OcrEngine:
 
     def load(self, progress=None) -> None:
         """显式加载模型；首次使用 medium 档会自动从 ModelScope 下载。"""
+        if self.tier in VLM_TIERS:
+            # VLM 档位的模型由 vlm.py 管理（llama.cpp 进程），这里不加载 RapidOCR
+            return
         if self._engine is not None and self._loaded_signature == self._signature():
             return
         from rapidocr import RapidOCR
@@ -421,6 +438,11 @@ class OcrEngine:
         page = Page(path=image_path)
         start = time.perf_counter()
         try:
+            if self.tier in VLM_TIERS:
+                # 交给 VLM 后端：行框由 RapidOCR det 对齐得到，置信度来自逐 token 对数概率
+                from vlm import recognize as vlm_recognize
+
+                return vlm_recognize(image_path, self.tier, prep_opts=prep_opts, notes=notes)
             options = normalize_prep(prep_opts) if prep_opts is not None else {}
             source = image_path
             if options and any(options.values()):

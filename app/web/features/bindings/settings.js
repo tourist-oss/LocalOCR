@@ -62,5 +62,40 @@ export class SettingsBindings {
       this.persistSettings({ export_dir: picked[0] });
       this.toast("导出目录已设置");
     });
+    void this.refreshVlmTiers();
+  }
+
+  /** VLM 精修档：模型没下载/不完整时把选项置灰，并说明缺什么。 */
+  async refreshVlmTiers() {
+    let items = [];
+    try {
+      const res = await api.vlmModels();
+      items = res.items || [];
+    } catch {
+      items = [];
+    }
+    const byId = new Map(items.map((it) => [it.id, it]));
+    const missing = [];
+    document.querySelectorAll("option[data-vlm]").forEach((opt) => {
+      const info = byId.get(opt.value);
+      const label = opt.dataset.label || (opt.dataset.label = opt.textContent);
+      const ready = Boolean(info && info.ready);
+      opt.disabled = !ready;
+      if (ready) {
+        opt.textContent = label;
+        opt.title = `${info.name} · ${info.license} · ${info.size_mb} MB`;
+      } else {
+        opt.textContent = `${label}（需先下载）`;
+        opt.title = (info && info.reason) || "模型未下载";
+        missing.push(label);
+      }
+    });
+    const hint = $("vlm-hint");
+    if (hint) {
+      hint.hidden = missing.length === 0;
+      hint.textContent = missing.length
+        ? `以下精修档还没下载模型：${missing.join("、")}。把它们放到 models/vlm/<id>/ 后重启应用即可。`
+        : "";
+    }
   }
 }

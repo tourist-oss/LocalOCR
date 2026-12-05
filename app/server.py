@@ -3544,6 +3544,7 @@ import routes.outline  # noqa: E402,F401
 import routes.lexicon  # noqa: E402,F401
 import routes.assets  # noqa: E402,F401
 import routes.settings  # noqa: E402,F401
+import routes.vlm  # noqa: E402,F401
 
 
 def load_plugins() -> None:

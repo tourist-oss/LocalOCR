@@ -7,4 +7,6 @@ export const settingsApi = {
   saveRules: (rules) => postJSON("/api/rules", { rules }),
   rulePresets: () => getJSON("/api/rules/presets"),
   applyRules: () => postJSON("/api/rules/apply", {}),
+  vlmModels: () => getJSON("/api/vlm/models"),
+  vlmStop: () => postJSON("/api/vlm/stop", {}),
 };
