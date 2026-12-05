@@ -8,9 +8,9 @@ export class SearchBindings {
 
   bindFindBar() {
     // 查找栏
-    $("find-input").addEventListener("input", () => this.updateFindCount());
-    $("replace-input").addEventListener("input", () => this.updateFindCount());
-    $("find-input").addEventListener("keydown", (event) => {
+    this.on($("find-input"), "input", () => this.updateFindCount());
+    this.on($("replace-input"), "input", () => this.updateFindCount());
+    this.on($("find-input"), "keydown", (event) => {
       if (event.key === "Enter") {
         event.preventDefault();
         this.findStep(event.shiftKey);
@@ -18,10 +18,10 @@ export class SearchBindings {
         this.closeFind();
       }
     });
-    $("btn-find-next").addEventListener("click", () => this.findStep(false));
-    $("btn-find-prev").addEventListener("click", () => this.findStep(true));
-    $("btn-find-close").addEventListener("click", () => this.closeFind());
-    $("btn-replace-one").addEventListener("click", () => this.replaceOne());
-    $("btn-replace-all").addEventListener("click", () => this.replaceAll());
+    this.on($("btn-find-next"), "click", () => this.findStep(false));
+    this.on($("btn-find-prev"), "click", () => this.findStep(true));
+    this.on($("btn-find-close"), "click", () => this.closeFind());
+    this.on($("btn-replace-one"), "click", () => this.replaceOne());
+    this.on($("btn-replace-all"), "click", () => this.replaceAll());
   }
 }

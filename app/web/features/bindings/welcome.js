@@ -8,12 +8,12 @@ export class WelcomeBindings {
 
   bindWelcome() {
     // 欢迎页
-    if ($("btn-welcome-new")) $("btn-welcome-new").addEventListener("click", () => this.createProjectFromWelcome());
-    if ($("btn-welcome-open-folder")) $("btn-welcome-open-folder").addEventListener("click", () => this.createProjectWithImages());
-    if ($("btn-welcome-skip")) $("btn-welcome-skip").addEventListener("click", () => this.hideWelcome());
-    if ($("welcome-filter")) $("welcome-filter").addEventListener("input", (event) => this.filterWelcome(event.target.value));
+    if ($("btn-welcome-new")) this.on($("btn-welcome-new"), "click", () => this.createProjectFromWelcome());
+    if ($("btn-welcome-open-folder")) this.on($("btn-welcome-open-folder"), "click", () => this.createProjectWithImages());
+    if ($("btn-welcome-skip")) this.on($("btn-welcome-skip"), "click", () => this.hideWelcome());
+    if ($("welcome-filter")) this.on($("welcome-filter"), "input", (event) => this.filterWelcome(event.target.value));
     for (const nav of document.querySelectorAll(".welcome-nav")) {
-      nav.addEventListener("click", () => {
+      this.on(nav, "click", () => {
         for (const other of document.querySelectorAll(".welcome-nav")) other.classList.toggle("active", other === nav);
         const help = nav.dataset.go === "help";
         $("welcome-help").hidden = !help;
@@ -22,7 +22,7 @@ export class WelcomeBindings {
         $("welcome-filter").parentElement.hidden = help;
       });
     }
-    $("btn-export-pick")?.addEventListener("click", async () => {
+    this.on($("btn-export-pick"), "click", async () => {
       const picked = await pickSaveDir();
       if (picked && picked.length) {
         $("export-dir").value = picked[0];
@@ -32,18 +32,18 @@ export class WelcomeBindings {
       }
     });
     document.querySelectorAll('input[name="export-mode"], input[name="export-pages"]').forEach((radio) => {
-      radio.addEventListener("change", () => this.syncExportMode());
+      this.on(radio, "change", () => this.syncExportMode());
     });
-    $("export-chapter-select")?.addEventListener("change", () => this.syncExportMode());
-    $("btn-export-default")?.addEventListener("click", () => {
+    this.on($("export-chapter-select"), "change", () => this.syncExportMode());
+    this.on($("btn-export-default"), "click", () => {
       const proj = this.snapshot?.project;
       if (!proj?.dir) return this.toast("先打开一个项目", true);
       $("export-dir").value = `${proj.dir}\\exports`;
     });
-    $("btn-export-cancel").addEventListener("click", () => ($("export-dialog").hidden = true));
-    $("btn-export-run").addEventListener("click", () => this.runExport());
-    $("btn-clear").addEventListener("click", () => this.clearAll());
-    $("btn-move-up").addEventListener("click", () => this.moveDoc(-1));
-    $("btn-move-down").addEventListener("click", () => this.moveDoc(1));
+    this.on($("btn-export-cancel"), "click", () => ($("export-dialog").hidden = true));
+    this.on($("btn-export-run"), "click", () => this.runExport());
+    this.on($("btn-clear"), "click", () => this.clearAll());
+    this.on($("btn-move-up"), "click", () => this.moveDoc(-1));
+    this.on($("btn-move-down"), "click", () => this.moveDoc(1));
   }
 }

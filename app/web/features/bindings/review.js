@@ -8,7 +8,7 @@ export class ReviewBindings {
 
   bindReviewBar() {
     // 上下文框：改动状态 + 自适应高度
-    $("lr-context").addEventListener("input", () => {
+    this.on($("lr-context"), "input", () => {
       const ctx = $("lr-context");
       const dirty = Boolean(this.lexLine) && ctx.value !== this.lexLine.base;
       ctx.classList.toggle("dirty", dirty);
@@ -16,12 +16,12 @@ export class ReviewBindings {
       $("lr-ctx-state").classList.toggle("dirty", dirty);
       this.autoGrowContext();
     });
-    $("btn-lex-review").addEventListener("click", () => {
+    this.on($("btn-lex-review"), "click", () => {
       $("lex-dialog").hidden = true;
       void this.startLexReview(false);
     });
     // 逐条校对的键盘：捕获阶段先吃，避免 Enter 落进 textarea 变成换行
-    document.addEventListener("keydown", (event) => {
+    this.on(document, "keydown", (event) => {
       if (this.onLexReviewKey(event)) event.stopPropagation();
     }, true);
   }

@@ -22,6 +22,7 @@ import { CommandPalette } from "../command.js";
 import { ContextMenu } from "../menu.js";
 import { LEX_DEBOUNCE, ONBOARD_DELAY, QUALITY_LOW, TAB_LIMIT } from "../config.js";
 import { $ } from "../core/dom.js";
+import { createLifecycle } from "../core/lifecycle.js";
 import { MERGE_TAB_ID, OUTLINE_TAB_ID, LEAF_COLORS, STATUS_LABEL } from "../core/constants.js";
 
 export class App {
@@ -189,7 +190,9 @@ export class App {
     );
 
     this.selectedIds = new Set();
-    this.bind();
+    // 所有 DOM 订阅都登记在这里，方便卸载时一次摘干净（见 unmountFeatures）
+    this.lifecycle = createLifecycle();
+    this.registry = null;
   }
 
   // ------------------------------------------------------------ 启动

@@ -8,16 +8,16 @@ export class BatchBindings {
 
   bindBatchBar() {
     // 批量条与空状态
-    $("btn-batch-up").addEventListener("click", () => this.batchMove(-1));
-    $("btn-batch-down").addEventListener("click", () => this.batchMove(1));
-    $("btn-batch-reocr").addEventListener("click", () => this.batchReocr());
-    $("btn-batch-export").addEventListener("click", () => this.batchExport());
-    $("btn-batch-remove").addEventListener("click", () => this.batchRemove());
-    $("btn-batch-clear").addEventListener("click", () => this.clearDocSelection());
-    $("btn-empty-add").addEventListener("click", () => this.addFiles());
-    $("btn-empty-folder").addEventListener("click", () => this.addFolder());
+    this.on($("btn-batch-up"), "click", () => this.batchMove(-1));
+    this.on($("btn-batch-down"), "click", () => this.batchMove(1));
+    this.on($("btn-batch-reocr"), "click", () => this.batchReocr());
+    this.on($("btn-batch-export"), "click", () => this.batchExport());
+    this.on($("btn-batch-remove"), "click", () => this.batchRemove());
+    this.on($("btn-batch-clear"), "click", () => this.clearDocSelection());
+    this.on($("btn-empty-add"), "click", () => this.addFiles());
+    this.on($("btn-empty-folder"), "click", () => this.addFolder());
     const unsavedSave = $("btn-unsaved-save");
-    if (unsavedSave) unsavedSave.addEventListener("click", () => this.saveAsProjectFromBanner());
-    $("tier-select").addEventListener("change", () => this.setTier($("tier-select").value));
+    if (unsavedSave) this.on(unsavedSave, "click", () => this.saveAsProjectFromBanner());
+    this.on($("tier-select"), "change", () => this.setTier($("tier-select").value));
   }
 }

@@ -50,6 +50,34 @@ export function createRegistry() {
       for (const [name, Feature] of features) applyFeature(Target, Feature, name);
       return this;
     },
+    /**
+     * 逐个特性调用 mount()（有的话）。
+     * 特性可以选择「构造时什么都不做，只在这里挂监听」，卸载时由 unmountAll 摘掉。
+     */
+    mountAll(app) {
+      for (const [name, Feature] of features) {
+        const mount = Feature && Feature.prototype && Feature.prototype.mount;
+        if (typeof mount !== "function") continue;
+        try {
+          mount.call(app);
+        } catch (error) {
+          console.error(`[registry] 特性 ${name} 挂载失败`, error);
+        }
+      }
+      return this;
+    },
+    unmountAll(app) {
+      for (const [name, Feature] of features) {
+        const unmount = Feature && Feature.prototype && Feature.prototype.unmount;
+        if (typeof unmount !== "function") continue;
+        try {
+          unmount.call(app);
+        } catch (error) {
+          console.error(`[registry] 特性 ${name} 卸载失败`, error);
+        }
+      }
+      return this;
+    },
     commands: () => commands,
     views: () => views,
     names: () => [...features.keys()],

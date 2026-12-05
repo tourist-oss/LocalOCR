@@ -8,7 +8,7 @@ export class ShortcutsBindings {
 
   bindShortcuts() {
     // 全局快捷键
-    document.addEventListener("keydown", (event) => {
+    this.on(document, "keydown", (event) => {
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key;
 

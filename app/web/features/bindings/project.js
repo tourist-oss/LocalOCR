@@ -8,20 +8,20 @@ export class ProjectBindings {
 
   bindProjectPanel() {
     // 项目面板
-    $("btn-proj-new").addEventListener("click", () => this.createProject());
-    $("btn-proj-close").addEventListener("click", () => this.closeProject());
+    this.on($("btn-proj-new"), "click", () => this.createProject());
+    this.on($("btn-proj-close"), "click", () => this.closeProject());
     const projBar = document.querySelector("#view-project .proj-bar");
-    if (projBar) projBar.addEventListener("contextmenu", (event) => {
+    if (projBar) this.on(projBar, "contextmenu", (event) => {
       event.preventDefault();
       this.openTreeMenu({ kind: "root", id: "", title: "项目" }, event.clientX, event.clientY);
     });
     const tree = $("project-tree");
-    if (tree) tree.addEventListener("contextmenu", (event) => {
+    if (tree) this.on(tree, "contextmenu", (event) => {
       // 节点的右键已经 stopPropagation，这里只剩空白处
       event.preventDefault();
       this.openTreeMenu({ kind: "root", id: "", title: "项目" }, event.clientX, event.clientY);
     });
-    $("project-chip").addEventListener("click", () => {
+    this.on($("project-chip"), "click", () => {
       this.sidebar.setView("project");
       this.refreshProjects();
     });
@@ -29,16 +29,16 @@ export class ProjectBindings {
 
   bindMergePanel() {
     // 拼接面板
-    $("merge-sep").addEventListener("change", async () => {
+    this.on($("merge-sep"), "change", async () => {
       await this.refreshMerge(true);
       if (this.snapshot?.project) await api.projectMerge(this.mergeSep(), this.mergeMarks());
     });
-    $("merge-marks").addEventListener("change", async () => {
+    this.on($("merge-marks"), "change", async () => {
       await this.refreshMerge(true);
       if (this.snapshot?.project) await api.projectMerge(this.mergeSep(), this.mergeMarks());
     });
-    $("btn-merge-refresh").addEventListener("click", () => this.refreshMerge());
-    $("btn-merge-copy").addEventListener("click", () => this.copyMerge());
-    $("btn-merge-export").addEventListener("click", () => this.exportMerge());
+    this.on($("btn-merge-refresh"), "click", () => this.refreshMerge());
+    this.on($("btn-merge-copy"), "click", () => this.copyMerge());
+    this.on($("btn-merge-export"), "click", () => this.exportMerge());
   }
 }

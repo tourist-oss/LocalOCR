@@ -9,7 +9,7 @@ export class ViewBindings {
   bindActivityBar() {
     // 活动栏
     for (const button of document.querySelectorAll(".act[data-view]")) {
-      button.addEventListener("click", () => {
+      this.on(button, "click", () => {
         const view = button.dataset.view;
         if (view === "outline") {
           this.openOutlineTab();
@@ -31,16 +31,16 @@ export class ViewBindings {
         this.sidebar.setView(view);
       });
     }
-    $("btn-toggle-image").addEventListener("click", () => this.toggleImage());
-    $("btn-import-draft").addEventListener("click", () => this.importToDrafts());
-    $("btn-ack-page")?.addEventListener("click", () => this.ackWholePage());
-    $("btn-bind-close")?.addEventListener("click", () => this.closeBindDialog());
-    $("btn-bind-cancel")?.addEventListener("click", () => this.closeBindDialog());
-    $("bind-vol")?.addEventListener("change", () => this.renderBindChapters());
-    $("bind-chap")?.addEventListener("change", () => this.renderBindResults());
-    $("bind-search")?.addEventListener("input", () => this.renderBindResults());
-    $("btn-draft-cancel").addEventListener("click", () => { $("draft-dialog").hidden = true; });
-    $("btn-draft-run").addEventListener("click", () => this.runImportDrafts());
+    this.on($("btn-toggle-image"), "click", () => this.toggleImage());
+    this.on($("btn-import-draft"), "click", () => this.importToDrafts());
+    this.on($("btn-ack-page"), "click", () => this.ackWholePage());
+    this.on($("btn-bind-close"), "click", () => this.closeBindDialog());
+    this.on($("btn-bind-cancel"), "click", () => this.closeBindDialog());
+    this.on($("bind-vol"), "change", () => this.renderBindChapters());
+    this.on($("bind-chap"), "change", () => this.renderBindResults());
+    this.on($("bind-search"), "input", () => this.renderBindResults());
+    this.on($("btn-draft-cancel"), "click", () => { $("draft-dialog").hidden = true; });
+    this.on($("btn-draft-run"), "click", () => this.runImportDrafts());
   }
 
   bindSplitters() {
@@ -62,9 +62,10 @@ export class ViewBindings {
 
   bindWindowResize() {
     // 窗口尺寸变化 → 重绘 minimap
-    window.addEventListener("resize", () => {
+    this.on(window, "resize", () => {
       clearTimeout(this.resizeTimer);
       this.resizeTimer = setTimeout(() => this.editor.scheduleMinimap(0), 150);
     });
+    this.cleanup(() => clearTimeout(this.resizeTimer));
   }
 }

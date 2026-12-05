@@ -5,6 +5,7 @@ import { createBus } from "./core/events.js";
 import { createStore } from "./core/store.js";
 import { createContext } from "./core/context.js";
 import { runSelfCheck } from "./core/selfcheck.js";
+import { LifecycleFeature } from "./core/lifecycle.js";
 import { App } from "./shell/app.js";
 import { api } from "./services/index.js";
 
@@ -39,6 +40,7 @@ import { WelcomeBindings } from "./features/bindings/welcome.js";
 import { BatchBindings } from "./features/bindings/batch.js";
 import { ProjectBindings } from "./features/bindings/project.js";
 import { SettingsBindings } from "./features/bindings/settings.js";
+import { LexiconUiBindings } from "./features/bindings/lexicon-ui.js";
 import { DocumentsBindings } from "./features/bindings/documents.js";
 import { ReviewBindings } from "./features/bindings/review.js";
 import { SearchBindings } from "./features/bindings/search.js";
@@ -76,10 +78,12 @@ registry
   .registerFeature("bindings.batch", BatchBindings)
   .registerFeature("bindings.project", ProjectBindings)
   .registerFeature("bindings.settings", SettingsBindings)
+  .registerFeature("bindings.lexicon-ui", LexiconUiBindings)
   .registerFeature("bindings.documents", DocumentsBindings)
   .registerFeature("bindings.review", ReviewBindings)
   .registerFeature("bindings.search", SearchBindings)
   .registerFeature("bindings.shortcuts", ShortcutsBindings)
+  .registerFeature("lifecycle", LifecycleFeature)
   .registerFeature("bindings", BindingsFeature);
 
 registry.installInto(App);
@@ -90,7 +94,11 @@ app.api = api;
 app.bus = createBus();
 app.store = createStore({});
 app.ctx = createContext(app);
+app.registry = registry;
 window.__app = app;
+
+// 挂载：每个特性若有 mount() 就在这里执行（事件绑定全部登记到 lifecycle）
+registry.mountAll(app);
 
 app.init()
   .then(() => runSelfCheck(app))

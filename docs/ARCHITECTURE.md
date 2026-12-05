@@ -35,7 +35,8 @@ app/web/
 │  ├─ constants.js          MERGE_TAB_ID / OUTLINE_TAB_ID / LEAF_COLORS / STATUS_LABEL
 │  ├─ events.js             createBus（事件总线）
 │  ├─ store.js              createStore（共享状态）
-│  ├─ registry.js           applyFeature / createRegistry / installStats
+│  ├─ registry.js           applyFeature / createRegistry / installStats / mountAll
+│  ├─ lifecycle.js          createLifecycle（监听登记与一次性摘除）
 │  ├─ selfcheck.js          runSelfCheck（启动自检）
 │  └─ context.js            createContext（给插件的受控入口）
 ├─ services/
@@ -70,13 +71,14 @@ app/web/
 │     ├─ batch.js           bindBatchBar
 │     ├─ project.js         bindProjectPanel / bindMergePanel
 │     ├─ settings.js        bindSettingsPanel
+│     ├─ lexicon-ui.js      bindLexiconUi（词库开关 / 管理 / 专名 / 格式 / 撤销）
 │     ├─ documents.js       bindImagePane / bindContextMenus / bindOutputPanel
 │     ├─ review.js          bindReviewBar
 │     ├─ search.js          bindFindBar
 │     └─ shortcuts.js       bindShortcuts
 └─ shell/
    ├─ app.js                App 核心
-   └─ bindings.js           聚合器：按原顺序调用上面 16 个 bindXxx()
+   └─ bindings.js           聚合器：mount() 按原顺序调用 17 个 bindXxx()，unmount() 一次摘干净
 ```
 
 启动自检（`core/selfcheck.js`）在 `app.init()` 之后跑一遍，把三类问题直接打到控制台：
@@ -90,6 +92,13 @@ app/web/
 - 功能文件只从 `core/`、`services/`、`config.js` 取依赖；
 - 不要互相 import 其他 feature，跨功能调用先走 `this.xxx()`，后续再迁到事件；
 - 不要直接 `document.getElementById`，用 `core/dom.js` 的 `$`。
+
+生命周期（`core/lifecycle.js`）：
+
+- 特性若定义了 `mount()`，`registry.mountAll(app)` 会在 `app.init()` 之前调用它；
+- 监听一律用 `this.on(target, type, handler)` 登记，`ResizeObserver` 之类用 `this.cleanup(fn)` 登记；
+- `this.unmountFeatures()` 先调每个特性的 `unmount()`，再 `lifecycle.dispose()` 倒序摘除全部监听；
+- 卸载后监听数归零、界面无响应；再次 `registry.mountAll(app)` 可原样恢复（e2e 里有这条循环断言）。
 
 ## 3. 新增一个功能（前端）
 
