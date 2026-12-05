@@ -1,4 +1,4 @@
-# ---- Python / venv
+﻿# ---- Python / venv
 venv/
 venv_synth38/
 __pycache__/
@@ -6,47 +6,43 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 
-# ---- 打包产物
+# ---- 鎵撳寘浜х墿
 build/
 dist/
 *.spec
 
-# ---- 数据集与模型（体积大，自己按 README 准备）
-hwdb/
+# ---- 鏁版嵁闆嗕笌妯″瀷锛堜綋绉ぇ锛岃嚜宸辨寜 README 鍑嗗锛?hwdb/
 synthtext/
-训练手稿/
+璁粌鎵嬬/
 _real/
 _hwdb/
 _hwdb_preview/
 
-# ---- 用户内容（私人稿件、扫描件、词表、设置）
+# ---- 鐢ㄦ埛鍐呭锛堢浜虹浠躲€佹壂鎻忎欢銆佽瘝琛ㄣ€佽缃級
 projects/
 uploads/
 lexicon/
 exports/
 settings.json
 
-# ---- 构建/缓存产物
+# ---- 鏋勫缓/缂撳瓨浜х墿
 data/lm/
 .out_test/
 
-# ---- 本地评测与一次性脚本
-_eval/
+# ---- 鏈湴璇勬祴涓庝竴娆℃€ц剼鏈?_eval/
 _eval_*.py
 _probe/
 _recovery/
 _legacy/
 _legacy_*.zip
-_*.py
-
-# ---- 截图与日志（需要展示时手动放出）
-ui_*.png
+/_*.py
+# ---- 鎴浘涓庢棩蹇楋紙闇€瑕佸睍绀烘椂鎵嬪姩鏀惧嚭锛?ui_*.png
 *.log
 
-# ---- 编辑器
-.idea/
+# ---- 缂栬緫鍣?.idea/
 .vscode/
 
-github�����Ŀ/
+github借鉴项目/
 _shotprof*/
 _*prof*/
+!**/__init__.py
