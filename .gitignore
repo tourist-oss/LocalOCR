@@ -1,4 +1,4 @@
-﻿# ---- Python / venv
+# ---- Python / venv
 venv/
 venv_synth38/
 __pycache__/
@@ -6,43 +6,51 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 
-# ---- 鎵撳寘浜х墿
+# ---- build output
 build/
 dist/
 *.spec
 
-# ---- 鏁版嵁闆嗕笌妯″瀷锛堜綋绉ぇ锛岃嚜宸辨寜 README 鍑嗗锛?hwdb/
+# ---- datasets and models (large, fetch per README)
+hwdb/
 synthtext/
-璁粌鎵嬬/
 _real/
 _hwdb/
 _hwdb_preview/
+训练手稿/
 
-# ---- 鐢ㄦ埛鍐呭锛堢浜虹浠躲€佹壂鎻忎欢銆佽瘝琛ㄣ€佽缃級
+# ---- user content (private drafts, scans, word lists, settings)
 projects/
 uploads/
 lexicon/
 exports/
 settings.json
 
-# ---- 鏋勫缓/缂撳瓨浜х墿
+# ---- caches
 data/lm/
 .out_test/
 
-# ---- 鏈湴璇勬祴涓庝竴娆℃€ц剼鏈?_eval/
+# ---- local evaluation scripts and one-off tools
+_eval/
 _eval_*.py
 _probe/
 _recovery/
 _legacy/
 _legacy_*.zip
 /_*.py
-# ---- 鎴浘涓庢棩蹇楋紙闇€瑕佸睍绀烘椂鎵嬪姩鏀惧嚭锛?ui_*.png
+
+# ---- screenshots and logs
+ui_*.png
 *.log
 
-# ---- 缂栬緫鍣?.idea/
+# ---- editors
+.idea/
 .vscode/
 
+# ---- everything else local
 github借鉴项目/
 _shotprof*/
 _*prof*/
+
+# package markers must always be tracked (they start with "_")
 !**/__init__.py
