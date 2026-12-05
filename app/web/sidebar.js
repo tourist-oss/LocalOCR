@@ -1,5 +1,5 @@
 // 侧栏：项目 / 导入 / 校对 / 搜索 / 设置
-import { api } from "./api.js";
+import { api } from "./services/index.js";
 import { SEARCH_DEBOUNCE, THUMB_SIZE, TREE_STEP } from "./config.js";
 
 const VIEW_TITLES = {

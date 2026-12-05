@@ -13,6 +13,12 @@ import sys
 import traceback
 from pathlib import Path
 
+APP_DIR = Path(__file__).resolve().parent
+if str(APP_DIR) not in sys.path:
+    sys.path.insert(0, str(APP_DIR))
+
+import kernel  # noqa: E402
+
 WIDTH, HEIGHT = 620, 520
 
 
@@ -62,6 +68,8 @@ def force_topmost(title: str) -> bool:
 
 def run(args: argparse.Namespace) -> int:
     import webview
+
+    kernel.configure("auto", webview)
 
     probe = (args.probe or "").strip()
     if args.probe_file:
