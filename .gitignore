@@ -54,3 +54,7 @@ _*prof*/
 
 # package markers must always be tracked (they start with "_")
 !**/__init__.py
+# ---- VLM 运行时与模型（本地按需下载，见 docs/VLM-PLAN.md）
+models/
+runtime/
+_dl/
