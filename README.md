@@ -62,17 +62,19 @@ python -m venv venv
 单个进程里跑三件事：WebView2 窗口、`ThreadingHTTPServer`（只监听 `127.0.0.1`）、推理与状态在内存里。
 
 ```
-前端 (app/web)  ──fetch JSON──▶  app/server.py  ──▶  ocr_core.py（推理）
-                                      │
-                                      ├──▶ model_v5.py（项目模型：卷/章/稿/页）
-                                      ├──▶ lexicon.py + confusion.py（词库、形近同音）
-                                      ├──▶ canon.py（专名基准）· targets.py（人工靶点）
-                                      └──▶ format.py（标点规范）· lm.py（字符 n-gram，可降级）
+前端 main.js ──registry──▶ features/* / ui/*（安装到 App）
+      │
+      └─ services/http|system ──fetch JSON──▶ app/routes/* ──▶ app/server.py
+                                                         └──▶ ocr_core / model_v5 / lexicon / canon / format
 ```
+
+前后端都按「一个功能一个文件」组织，详细开发说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 | 文件 | 职责 |
 | --- | --- |
-| `app/server.py` | HTTP 路由、应用状态、项目读写、导出构建 |
+| `app/server.py` | HTTP 基座、静态文件、Handler、应用状态与导出工具 |
+| `app/routes/` | `/api/*` 路由表，按域分文件（manuscript/projects/drafts/…） |
+| `app/kernel.py` | 浏览器内核解析：随包 WebView2 固定版 → 系统内核回退 |
 | `app/ocr_core.py` | 模型加载与推理、预处理、行级二次识别 |
 | `app/model_v5.py` | 项目数据模型（volumes / chapters / drafts / pages）与迁移 |
 | `app/lexicon.py` | 三层词表、未收录词检测、建议词、整段匹配、输入补全 |
@@ -80,13 +82,28 @@ python -m venv venv
 | `app/canon.py` | 专名基准（`人物.md` / `设定.md`）比对 |
 | `app/targets.py` | 数字/日期/生僻字/风格化写法的待核标记 |
 | `app/format.py` | 引号、破折号、省略号、全半角、多余空白 |
-| `app/launcher.py` | 选端口、起服务、开窗口、单实例 |
+| `app/launcher.py` | 选端口、起服务、开窗口、单实例、`--kernel/--doctor` |
+| `app/web/main.js` | 前端入口：注册并安装功能模块 |
+| `app/web/core/` | DOM、常量、事件总线、状态容器、特性注册表 |
+| `app/web/services/` | 前端 API 层：`http/` 业务接口 + `system/` 文件与桌面桥 |
+| `app/web/features/` | 功能模块，一个功能一个文件 |
 
 ## 目录结构
 
 ```
-app/            后端（Python）+ 前端（app/web 下的 html/css/js）
+app/            后端（Python）
+  routes/       /api/* 路由表（按域拆分，支持 plugins/<id>/backend.py）
+  web/          前端（原生 ESM，无构建步骤）
+    main.js     入口与功能装配
+    core/       DOM / 常量 / 事件 / 状态 / 注册表
+    services/   http 业务接口 + system 文件与桌面桥
+    features/   一个功能一个文件
+    ui/         提示、视图等轻 UI
+    shell/      App 核心与 DOM 绑定
+  server.py launcher.py kernel.py image_window.py
 data/dict/      词表与形近同音数据（来源见 data/dict/NOTICE.md）
+docs/           架构与开发指南
+runtime/webview2/ 可选的随包 WebView2 固定版（大文件，勿提交）
 projects/<项目>/  project.json、texts/、assets/、canon/   ← 含个人内容，勿提交
 uploads/        导入的图片缓存                    ← 勿提交
 tests            app/test_format.py、app/test_v5.py
