@@ -263,4 +263,51 @@ export class DocumentsFeature {
     }
   }
 
+  // ------------------------------------------------------------ 文本稿 / 错误条
+  async draftAsDoc(id) {
+    const draft = await api.draft(id);
+    const text = draft.text || "";
+    const chapter = (this.chapters || []).find((item) => item.id === draft.chapterId);
+    return {
+      id,
+      name: draft.title + (chapter ? ` · ${chapter.title}` : ""),
+      kind: "text",
+      text,
+      original: text,
+      lines: [],
+      mean: 1,
+      review: 0,
+      chapter: chapter ? chapter.title : "",
+      draft: true,
+    };
+  }
+
+  showErrorBar(page) {
+    const bar = $("error-bar");
+    // 文本页（自己新建/粘贴的）没有图片可识别，不该出现「识别失败/重新指定图片」
+    if (page && page.kind === "text") {
+      bar.hidden = true;
+      $("btn-relink").hidden = true;
+      return;
+    }
+    const missing = Boolean(page && page.missing);
+    const failed = Boolean(page && page.status === "error");
+    bar.hidden = !failed && !missing;
+    if (!failed && !missing) {
+      $("btn-relink").hidden = true;
+      $("btn-retry-one").hidden = false;
+      return;
+    }
+    if (missing) {
+      $("error-text").textContent = "原图找不到了（可能被移动或删除），可以重新指定一张";
+      $("btn-relink").hidden = false;
+      $("btn-retry-one").hidden = true;
+      return;
+    }
+    const reason =
+      (page.error || "").trim().split("\n").filter(Boolean).slice(-1)[0] || "未知错误";
+    $("error-text").textContent = `这一页识别失败：${reason.slice(0, 200)}`;
+    $("btn-relink").hidden = true;
+    $("btn-retry-one").hidden = false;
+  }
 }

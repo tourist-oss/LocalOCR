@@ -22,7 +22,7 @@ _hwdb_preview/
 # ---- user content (private drafts, scans, word lists, settings)
 projects/
 uploads/
-lexicon/
+/lexicon/
 exports/
 settings.json
 
