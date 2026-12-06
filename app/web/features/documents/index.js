@@ -53,6 +53,7 @@ export class DocumentsFeature {
   /** 清掉当前页的框叠加与原图（切文档/关标签/清空列表时） */
   resetImage() {
     this.currentPage = null;
+    this.hidePolish();
     this.boxes = new Map();
     this.activeBox = null;
     this.activeLine = 0;
@@ -199,6 +200,7 @@ export class DocumentsFeature {
       }
     }
     this.updateStaleBadge(page);
+    this.applyPolish(page);
     this.scheduleOverlay();
     this.renderCompare();
     this.showErrorBar(page);
@@ -215,8 +217,52 @@ export class DocumentsFeature {
     await this.refreshLexicon(page.id);
   }
 
-  /** 拉取当前页的未收录词（词库检查）；失败不影响正文 */
-  async refreshLexicon(id) {
+  // ------------------------------------------------------------ 疑似润色行
+  /** VLM 档位可能把整句改写成更通顺的版本：后端给出可疑行下标（0 起），这里只做提示 */
+  polishLines(page) {
+    const lines = page && Array.isArray(page.polish_lines) ? page.polish_lines : [];
+    return lines.map((n) => Number(n) + 1).filter((n) => n > 0);
+  }
+
+  applyPolish(page) {
+    this.polishPage = this.polishLines(page);
+    this.polishShown = false;
+    const mode = (this.settings && this.settings.polish_display) || "collapse";
+    const bar = $("polish-bar");
+    this.editor.setPolishHits(mode === "mark" ? this.polishPage : []);
+    if (!bar) return;
+    if (mode === "off" || !this.polishPage.length) {
+      bar.hidden = true;
+      return;
+    }
+    $("polish-text").textContent = `${this.polishPage.length} 行疑似被润色`;
+    $("btn-polish-toggle").hidden = mode === "mark";
+    bar.hidden = mode !== "collapse";
+  }
+
+  /** 折叠条上的「查看」：把可疑行标进正文并跳到第一处 */
+  togglePolish() {
+    if (!this.polishPage || !this.polishPage.length) return;
+    this.polishShown = true;
+    this.editor.setPolishHits(this.polishPage);
+    const bar = $("polish-bar");
+    if (bar) {
+      bar.hidden = false;
+      $("polish-text").textContent = `${this.polishPage.length} 行疑似被润色（已标出）`;
+      $("btn-polish-toggle").hidden = true;
+    }
+    this.editor.gotoLine(this.polishPage[0]);
+  }
+
+  /** 折叠条上的「忽略」：这一页不再提示 */
+  hidePolish() {
+    this.polishPage = [];
+    this.editor.setPolishHits([]);
+    const bar = $("polish-bar");
+    if (bar) bar.hidden = true;
+  }
+
+  /** 拉取当前页的未收录词（词库检查）；失败不影响正文 */  async refreshLexicon(id) {
     const enabled = !!(this.snapshot && this.snapshot.lexicon && this.snapshot.lexicon.enabled);
     // snapshot.pages 只含图片页（草稿在 drafts 里），用它判断，避免靠 id 前缀猜
     const isImagePage = (this.snapshot?.pages || []).some((item) => item.id === id);

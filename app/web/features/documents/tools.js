@@ -347,7 +347,12 @@ export class DocumentToolsFeature {
     if (!badge) return;
     const stale = Boolean(page && page.boxes_stale);
     badge.hidden = !stale;
-    if (stale) badge.title = "原图尺寸与识别时不一致，框可能对不上，建议重新识别这一页";
+    if (stale) {
+      // 后端现在会给一句具体原因（VLM 行数对不上 / 原图尺寸变了），有就照抄
+      badge.title = typeof page.boxes_stale === "string"
+        ? page.boxes_stale
+        : "原图尺寸与识别时不一致，框可能对不上，建议重新识别这一页";
+    }
   }
 
   showImage(id, name) {

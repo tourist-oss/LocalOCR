@@ -302,6 +302,12 @@ class Page:
     name: str = ""
     # 预处理过程中的提示（例如倾斜超限）
     prep_note: str = ""
+    # VLM 专有：行框对齐的可信度（0–1，1 = 行数与检测框完全一致）
+    align_score: float = 0.0
+    # VLM 专有：行框不可信的原因（空串表示可信），前端据此提示「框可能错位」
+    align_note: str = ""
+    # VLM 专有：疑似被模型「润色」的行下标（0 起），只提示不改字
+    polish_lines: list = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -342,6 +348,9 @@ class Page:
             "prepared_image": self.prepared,
             "raw": self.raw,
             "prep_note": self.prep_note,
+            "align_score": round(self.align_score, 3),
+            "align_note": self.align_note,
+            "polish_lines": list(self.polish_lines),
             "lines": [line.to_dict() for line in self.lines],
         }
 

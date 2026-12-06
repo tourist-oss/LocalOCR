@@ -39,6 +39,11 @@ export class SettingsBindings {
       this.setCompare($("set-original").checked, false);
       this.persistSettings({ show_original: $("set-original").checked }, false);
     });
+    this.on($("set-polish"), "change", () => {
+      this.persistSettings({ polish_display: $("set-polish").value }, false);
+      // 立刻按新方式重画当前页（折叠 / 标红 / 不显示）
+      if (this.currentPage) this.applyPolish(this.currentPage);
+    });
     this.on($("btn-hide-compare"), "click", () => {
       this.setCompare(false);
       $("set-original").checked = false;

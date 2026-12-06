@@ -183,6 +183,8 @@ DEFAULT_SETTINGS = {
     "refine": True,
     # 是否显示「识别原文」对照列
     "show_original": False,
+    # 疑似被模型润色的行怎么显示：collapse = 折叠成提示条（默认），mark = 正文里标出来
+    "polish_display": "collapse",
     # 词库检查：内置词典 + 用户/项目词库，分词出来的未收录词在正文里标出来
     "lexicon": {"enabled": True},
     # 输入补全：打出几个字就弹候选词（像 IDE 的自动提示）
@@ -2730,7 +2732,12 @@ class AppState:
             "img_w": int(page.size[0]) if page.size else 0,
             "img_h": int(page.size[1]) if page.size else 0,
             "prep": page.prep,
-            "boxes_stale": self._boxes_stale(path) if kind == "image" else False,
+            # 框不可用时给一句人话原因（VLM 对齐不可信 / 原图尺寸变了），前端直接显示
+            "boxes_stale": (self._boxes_stale(path) and "原图尺寸与识别时不一致，框可能对不上，建议重新识别这一页")
+            or page.align_note
+            or False,
+            "align_score": round(page.align_score, 3),
+            "polish_lines": list(page.polish_lines),
             "missing": kind == "image" and (path in self.missing or not os.path.exists(path)),
             "error": page.error,
             "lines": [

@@ -10,6 +10,9 @@ export class DocumentsBindings {
     // 原图
     this.on($("btn-hide-image"), "click", () => this.toggleImage());
     this.on($("btn-popout"), "click", () => this.popoutImage());
+    // 疑似润色行的折叠提示条
+    this.on($("btn-polish-toggle"), "click", () => this.togglePolish());
+    this.on($("btn-polish-close"), "click", () => this.hidePolish());
   }
 
   bindContextMenus() {

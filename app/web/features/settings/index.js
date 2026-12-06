@@ -31,6 +31,7 @@ export class SettingsFeature {
     $("set-link-boxes").checked = s.link_boxes !== false;
     $("set-refine").checked = s.refine !== false;
     $("set-original").checked = s.show_original === true;
+    $("set-polish").value = s.polish_display || "collapse";
     $("set-lex").checked = !!(s.lexicon && s.lexicon.enabled);
     $("set-complete").checked = !(s.complete && s.complete.enabled === false);
     $("set-targets").checked = !(s.targets && s.targets.enabled === false);

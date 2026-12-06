@@ -194,3 +194,41 @@ DP 后 0.944（首行标题被并入第一段）。**行数差太大时对齐会
   `urllib` 的 Range 重试我们刻意没做——之前踩过「续传把文件写坏」的坑，宁可重下）。
 - 许可提示只显示文本（腾讯许可的 HunyuanOCR 不随仓库分发，需用户自行确认用途）。
 
+## 10. P4 可信度守卫（已完成）
+
+VLM 档位的两个已知风险：**行框可能错位**、**模型偷偷把句子改写通顺**。P4 只做提示，绝不自动改字。
+
+### 行框可信度
+
+- `app/vlm.py` 的 `alignment_check(rows, det)` 比较「模型输出行数」与「RapidOCR 检测到的行数」：
+  `score = min/max`；比值 `< 0.6` 或 `> 1.6` 时给出人话原因（例如
+  「模型只识别出 6 行（检测到 8 行），行框可能错位」）。
+- 结果写进 `Page.align_score / Page.align_note`；`app/server.py: page_payload()` 把它并进
+  `boxes_stale` 字段（字符串即原因），前端 `updateStaleBadge()` 原样显示在标题里——
+  已有的「框可能对不上」徽标直接复用，不再新加元素。
+- 对齐算法拆成 `align_ranges()`（返回每行覆盖的 det 下标区间 [s,e)）+ `_union()`；
+  `align_boxes()` 只是把区间并成框。`n_v > n_d` 时按字数摊派到单个框。
+
+### 疑似润色行
+
+- 判据（`polish_lines(rows, det)`）：这一行的字数 / 它覆盖的 det 框字数之和 `> POLISH_RATIO = 1.6`
+  即怀疑被模型扩写（det 字数 < 2 的短行跳过）。只在有 det 框时生效，纯文本页恒为空。
+- 数据：`Page.polish_lines`（0 起下标）→ `to_dict()` 与 `page_payload()` 都带出去。
+- 显示（设置项 `polish_display`，默认 `collapse`）：
+  - `collapse`：正文不动，编辑区右上角挂一条「N 行疑似被润色 · 查看 · 忽略」；
+    点「查看」才在正文里标黄并跳到第一处，点「忽略」这一页不再提示。
+  - `mark`：直接在正文里标黄（`#lex-layer .polish`，淡黄底 + 棕色虚线）。
+  - `off`：不显示。
+- 为什么折叠而不是真折叠：正文是单个 `textarea`，真正的「折叠行」会破坏文本与光标的对应；
+  折叠成提示条既保留文本完整性，又不会让人误以为这些行已经核对过。
+- 验收：`app/test_vlm.py` 新增 `align_ranges / alignment_check / polish_lines /
+  page_vlm_fields` 四组；`_e2e_vlm_polish.py` 实测
+  「折叠条出现但 0 个标记 → 点查看 2 个标记 → 忽略后清空 → mark 模式 1 个标记且设置落盘」，无 JS 异常。
+
+### 仍未做
+
+- VLM 页面的「精修档只重跑低分行所在页」：目前精修流程是 RapidOCR 专属，VLM 下不适用。
+- 字符级不确定度还没画到正文（`Line.chars/uncertain` 已在结果里，但 `page_payload` 的 `lines`
+  只给 `{i,text,score,box,acked}`，前端没有渲染入口）。
+
+

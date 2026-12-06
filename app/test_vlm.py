@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import vlm  # noqa: E402
-from ocr_core import TIERS, VLM_TIERS, OcrEngine, Line  # noqa: E402
+from ocr_core import TIERS, VLM_TIERS, OcrEngine, Line, Page  # noqa: E402
 
 FAILS = []
 
@@ -110,6 +110,51 @@ def test_line_dict():
     line2 = Line(text="abc", score=0.5, box=[], chars=[{"c": "a", "p": 0.5}], uncertain=[0])
     data2 = line2.to_dict()
     check("line dict vlm", data2["chars"] and data2["uncertain"] == [0])
+
+
+def test_align_ranges():
+    det = [("aaaa", [0, 0, 100, 20]), ("bbbb", [0, 30, 100, 50]),
+           ("cccc", [0, 60, 100, 80])]
+    check("ranges 1:1", vlm.align_ranges(["aaaa", "bbbb", "cccc"], det) == [(0, 1), (1, 2), (2, 3)])
+    merged = vlm.align_ranges(["aaaabbbb", "cccc"], det)
+    check("ranges merge", merged[0] == (0, 2), str(merged))
+    split = vlm.align_ranges(["a", "b", "c", "d"], det)
+    check("ranges split", len(split) == 4 and all(e - s == 1 for s, e in split), str(split))
+    check("ranges empty", vlm.align_ranges([], det) == [] and vlm.align_ranges(["a"], []) == [])
+
+
+def test_alignment_check():
+    det = [("aaaa", [0, i * 10, 100, i * 10 + 8]) for i in range(10)]
+    rows = [{"text": "x" * 4} for _ in range(10)]
+    score, note = vlm.alignment_check(rows, det)
+    check("check perfect", score == 1.0 and note == "", f"{score} {note}")
+    few = [{"text": "x" * 4} for _ in range(3)]
+    score2, note2 = vlm.alignment_check(few, det)
+    check("check few rows", score2 < 0.4 and "3 行" in note2, f"{score2} {note2}")
+    many = [{"text": "x" * 4} for _ in range(20)]
+    _score3, note3 = vlm.alignment_check(many, det)
+    check("check many rows", "20 行" in note3, note3)
+    _score4, note4 = vlm.alignment_check([{"text": "a"}], [])
+    check("check no det", "没有检测到文字行" in note4, note4)
+
+
+def test_polish_lines():
+    det = [("一二三四五", [0, 0, 100, 20]), ("六七八九十", [0, 30, 100, 50])]
+    rows = [{"text": "一二三四五"}, {"text": "六七八九十" * 3}]
+    check("polish clean line", vlm.polish_lines(rows, det) == [1], str(vlm.polish_lines(rows, det)))
+    check("polish all clean", vlm.polish_lines([{"text": "一二三四五"}, {"text": "六七八九十"}], det) == [])
+    check("polish no det", vlm.polish_lines(rows, []) == [])
+
+
+def test_page_vlm_fields():
+    page = Page(path="x.png")
+    page.align_score = 0.5
+    page.align_note = "行数对不上"
+    page.polish_lines = [1, 3]
+    data = page.to_dict()
+    check("page align_score", data["align_score"] == 0.5)
+    check("page align_note", data["align_note"] == "行数对不上")
+    check("page polish_lines", data["polish_lines"] == [1, 3])
 
 
 def test_download_specs():
@@ -210,6 +255,7 @@ def main():
     tests = [
         test_tiers_registered, test_models_status, test_char_probs, test_split_lines,
         test_align_equal, test_align_merge, test_align_split, test_align_empty, test_line_dict,
+        test_align_ranges, test_alignment_check, test_polish_lines, test_page_vlm_fields,
         test_download_specs, test_download_roundtrip, test_download_size_mismatch,
     ]
     for fn in tests:

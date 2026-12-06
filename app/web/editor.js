@@ -21,6 +21,7 @@ export class TextEditor {
     this.lexLayer = elements.lexLayer || null;
     this.lexHits = [];
     this.targetHits = [];
+    this.polishHits = [];
     this.completeBox = elements.complete || null;
     this.completer = options.completer || null;
     this.completeItems = [];
@@ -172,6 +173,7 @@ export class TextEditor {
     this.ta.value = page.text || "";
     this.originalText = this.ta.value;
     this.lexHits = [];
+    this.polishHits = [];
     this._layoutData = null;
 
     this.reviewLines = new Set();
@@ -211,6 +213,7 @@ export class TextEditor {
     this.ta.value = "";
     this.originalText = "";
     this.lexHits = [];
+    this.polishHits = [];
     this.reviewLines.clear();
     this.strongLines.clear();
     this.ackedLines.clear();
@@ -459,6 +462,19 @@ export class TextEditor {
     this.syncScroll();
   }
 
+  /** 疑似被模型润色的行：lines = [1 基行号]，整行标出来 */
+  setPolishHits(lines) {
+    this.polishHits = (Array.isArray(lines) ? lines : []).map((line) => ({
+      line: Number(line) || 0,
+      start: 0,
+      end: 1e6,
+      cls: "polish",
+      title: "这一行的字数明显多于原图，可能被模型改写过（只提示，不改字）",
+    }));
+    this.buildLexLayer();
+    this.syncScroll();
+  }
+
   /** 两类标记合并成一条序列（词库命中的波浪线优先，靶点用虚线） */
   marks() {
     const out = [];
@@ -468,6 +484,7 @@ export class TextEditor {
     for (const hit of this.targetHits || []) {
       out.push({ ...hit, cls: "tgt", title: hit.reason || "待核对" });
     }
+    for (const hit of this.polishHits || []) out.push(hit);
     return out;
   }
 

@@ -548,75 +548,113 @@ def _nchars(text: str) -> int:
     return sum(1 for ch in text if not ch.isspace())
 
 
-def align_boxes(texts: list[str], det: list[tuple[str, list[int]]]) -> list[list[int]]:
-    """把 VLM 行映射到 det 框：DP 最小化「该行字数 / 所覆盖 det 框字数之和」偏差。
+def _union(det: list[tuple[str, list[int]]], s: int, e: int) -> list[int]:
+    group = det[s:e] or det[s:s + 1]
+    return [
+        min(b[0] for _, b in group), min(b[1] for _, b in group),
+        max(b[2] for _, b in group), max(b[3] for _, b in group),
+    ]
 
-    用字数而不是框宽，是因为同一页的行宽几乎一样 —— 合并两行时联合框并不会变宽，
-    宽度信号分辨不出来；而「这一行吃掉了多少字」能直接把合并/漏行区分开。
-    """
+
+def align_ranges(texts: list[str], det: list[tuple[str, list[int]]]) -> list[tuple[int, int]]:
+    """每个 VLM 行覆盖的 det 下标区间 [s, e)；n_v > n_d 时按字数摊派到单个框。"""
     n_v, n_d = len(texts), len(det)
-    if n_v == 0:
+    if n_v == 0 or n_d == 0:
         return []
-    if n_d == 0:
-        return [[] for _ in texts]
+    if n_v > n_d:
+        total = max(1, sum(_nchars(t) for t in texts))
+        out, acc = [], 0.0
+        for text in texts:
+            acc += _nchars(text)
+            j = min(n_d - 1, max(0, round(acc / total * n_d) - 1))
+            out.append((j, j + 1))
+        return out
 
     counts = [max(1, _nchars(text)) for text, _box in det]
     prefix = [0]
     for c in counts:
         prefix.append(prefix[-1] + c)
 
-    def union(s: int, e: int) -> list[int]:
-        group = det[s:e]
-        return [
-            min(b[0] for _, b in group), min(b[1] for _, b in group),
-            max(b[2] for _, b in group), max(b[3] for _, b in group),
-        ]
-
     def cost(i: int, s: int, e: int) -> float:
         det_chars = max(1, prefix[e] - prefix[s])
         n = max(1, _nchars(texts[i]))
         return math.log((n + 1) / (det_chars + 1)) ** 2
 
-    if n_v <= n_d:
-        INF = float("inf")
-        dp = [[INF] * (n_d + 1) for _ in range(n_v + 1)]
-        back = [[-1] * (n_d + 1) for _ in range(n_v + 1)]
-        dp[0][0] = 0.0
-        for i in range(1, n_v + 1):
-            for j in range(i, n_d + 1):
-                best, best_k = INF, -1
-                for k in range(i - 1, j):
-                    prev = dp[i - 1][k]
-                    if prev == INF:
-                        continue
-                    value = prev + cost(i - 1, k, j)
-                    if value < best:
-                        best, best_k = value, k
-                dp[i][j], back[i][j] = best, best_k
-        if dp[n_v][n_d] == INF:  # 兜底：等分
-            step = n_d / n_v
-            ranges = [
-                (round(i * step), min(n_d, max(round(i * step) + 1, round((i + 1) * step))))
-                for i in range(n_v)
-            ]
-        else:
-            ranges = []
-            j = n_d
-            for i in range(n_v, 0, -1):
-                k = back[i][j]
-                ranges.append((k, j))
-                j = k
-            ranges.reverse()
-        return [union(s, max(e, s + 1)) for s, e in ranges]
+    INF = float("inf")
+    dp = [[INF] * (n_d + 1) for _ in range(n_v + 1)]
+    back = [[-1] * (n_d + 1) for _ in range(n_v + 1)]
+    dp[0][0] = 0.0
+    for i in range(1, n_v + 1):
+        for j in range(i, n_d + 1):
+            best, best_k = INF, -1
+            for k in range(i - 1, j):
+                prev = dp[i - 1][k]
+                if prev == INF:
+                    continue
+                value = prev + cost(i - 1, k, j)
+                if value < best:
+                    best, best_k = value, k
+            dp[i][j], back[i][j] = best, best_k
+    if dp[n_v][n_d] == INF:  # 兜底：等分
+        step = n_d / n_v
+        return [
+            (round(i * step), min(n_d, max(round(i * step) + 1, round((i + 1) * step))))
+            for i in range(n_v)
+        ]
+    ranges = []
+    j = n_d
+    for i in range(n_v, 0, -1):
+        k = back[i][j]
+        ranges.append((k, j))
+        j = k
+    ranges.reverse()
+    return ranges
 
-    # VLM 比 det 细：按字数比例落到对应框上（共用同一个框）
-    total = max(1, sum(_nchars(t) for t in texts))
-    boxes, acc = [], 0.0
-    for text in texts:
-        acc += _nchars(text)
-        j = min(n_d - 1, max(0, round(acc / total * n_d) - 1))
-        boxes.append(det[j][1])
-    return boxes
+
+def align_boxes(texts: list[str], det: list[tuple[str, list[int]]]) -> list[list[int]]:
+    """把 VLM 行映射到 det 框：DP 最小化「该行字数 / 所覆盖 det 框字数之和」偏差。
+
+    用字数而不是框宽，是因为同一页的行宽几乎一样 —— 合并两行时联合框并不会变宽，
+    宽度信号分辨不出来；而「这一行吃掉了多少字」能直接把合并/漏行区分开。
+    """
+    if not texts:
+        return []
+    if not det:
+        return [[] for _ in texts]
+    return [_union(det, s, e) for s, e in align_ranges(texts, det)]
+
+
+# 一行字数超过所覆盖 det 框字数的这个倍数，就怀疑模型自己改写了这一行
+POLISH_RATIO = 1.6
+
+
+def alignment_check(rows: list[dict], det: list[tuple[str, list[int]]]) -> tuple[float, str]:
+    """行框可信度：返回 (0–1 分数, 不可信原因)。原因是空串表示可信。"""
+    n_v, n_d = len(rows), len(det)
+    if n_d == 0:
+        return 0.0, "没有检测到文字行，行框按页高等分"
+    top = max(n_v, n_d)
+    score = (min(n_v, n_d) / top) if top else 0.0
+    ratio = n_v / n_d
+    if ratio < 0.6:
+        return score, f"模型只识别出 {n_v} 行（检测到 {n_d} 行），行框可能错位"
+    if ratio > 1.6:
+        return score, f"模型输出 {n_v} 行（检测到 {n_d} 行），行框可能错位"
+    return score, ""
+
+
+def polish_lines(rows: list[dict], det: list[tuple[str, list[int]]]) -> list[int]:
+    """疑似被模型润色的行下标（0 起）：这一行的字数远多于原图对应框里的字数。"""
+    if not rows or not det:
+        return []
+    out = []
+    for i, (s, e) in enumerate(align_ranges([row["text"] for row in rows], det)):
+        det_chars = sum(_nchars(det[j][0]) for j in range(s, e))
+        if det_chars < 2:
+            continue
+        if _nchars(rows[i]["text"]) / det_chars > POLISH_RATIO:
+            out.append(i)
+    return out
 
 
 def _fallback_boxes(n: int, size: tuple[int, int]) -> list[list[int]]:
@@ -672,6 +710,9 @@ def recognize(
         boxes = align_boxes([row["text"] for row in rows], det)
         if not det or len(boxes) != len(rows):
             boxes = _fallback_boxes(len(rows), page.size)
+        # 行框可信度 + 疑似润色行：只做提示，绝不改文本
+        page.align_score, page.align_note = alignment_check(rows, det)
+        page.polish_lines = polish_lines(rows, det)
 
         for row, box in zip(rows, boxes):
             page.lines.append(Line(

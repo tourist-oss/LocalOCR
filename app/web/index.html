@@ -147,6 +147,13 @@
         <label class="field checkbox"><input id="set-link-boxes" type="checkbox" checked><span>原图叠加识别框（文本行 ↔ 原图联动）</span></label>
         <label class="field checkbox"><input id="set-refine" type="checkbox" checked><span>低置信行二次识别（按行放大重跑，更准但慢一些）</span></label>
         <label class="field checkbox"><input id="set-original" type="checkbox"><span>显示识别原文对照（只读一列，改过的行标黄，Ctrl+Alt+D）</span></label>
+        <label class="field"><span>疑似被模型润色的行</span>
+          <select id="set-polish">
+            <option value="collapse">折叠成提示条（默认）</option>
+            <option value="mark">直接在正文里标出来</option>
+            <option value="off">不显示</option>
+          </select>
+        </label>
         <hr>
         <div class="side-sub">图片预处理</div>
         <div class="hint">识别与显示用的是同一张处理后的图，框位置不会错位。改动后点下面的按钮才会对已识别的页生效。<br>手绘插图、印章、页边批注会被版面分析当成文字切成乱行——最有效的办法是导入前用画图把那一块涂白，只留正文。</div>
@@ -250,6 +257,11 @@
         <div id="code-area">
           <div id="highlight"></div>
           <pre id="lex-layer"></pre>
+          <div id="polish-bar" hidden>
+            <span id="polish-text"></span>
+            <button class="mini" id="btn-polish-toggle" title="在正文里标出这些行">查看</button>
+            <button class="mini" id="btn-polish-close" title="这一页先不管">忽略</button>
+          </div>
           <textarea id="editor" spellcheck="false" wrap="off" autocomplete="off"></textarea>
           <div id="empty-state">
             <div class="empty-title">从左侧选择一个文件开始编辑</div>
