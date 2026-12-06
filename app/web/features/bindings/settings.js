@@ -130,26 +130,29 @@ export class SettingsBindings {
       return;
     }
     const html = items.map((it) => {
-      const pct = it.total ? Math.min(100, Math.round(((it.done || 0) / it.total) * 100)) : 0;
+      const partial = it.partial || 0;
       const running = it.state === "running";
+      const pct = it.total
+        ? Math.min(100, Math.round((((running ? it.done : partial) || 0) / it.total) * 100))
+        : 0;
       const stateText =
         it.state === "running"
           ? `下载中 ${pct}%（${fmtMb(it.done)} / ${fmtMb(it.total)}）`
           : it.state === "error"
-            ? `失败：${it.error || "未知错误"}`
+            ? `失败：${it.error || "未知错误"}${partial ? `（已下 ${fmtMb(partial)}，可续传）` : ""}`
             : it.state === "cancelled"
-              ? "已取消"
+              ? `已暂停${partial ? `（已下 ${fmtMb(partial)}，可续传）` : ""}`
               : it.ready
                 ? `已就绪${it.running ? " · 运行中" : ""}`
-                : `未下载${it.reason ? "（" + it.reason + "）" : ""}`;
+                : `未下载${partial ? `（已有 ${fmtMb(partial)}，可续传）` : ""}${it.reason ? "（" + it.reason + "）" : ""}`;
       return `<div class="vlm-row" data-id="${it.id}">
         <div class="vlm-head"><b>${it.label}</b><span class="vlm-meta">${it.name} · ${it.size_mb} MB · ${it.license}</span></div>
         <div class="vlm-bar"><i style="width:${pct}%"></i></div>
         <div class="vlm-foot">
           <span class="vlm-state">${stateText}</span>
-          <button class="mini" data-act="download" ${running || it.ready ? "disabled" : ""}>下载</button>
+          <button class="mini" data-act="download" ${running || it.ready ? "disabled" : ""}>${partial ? "继续" : "下载"}</button>
           <button class="mini" data-act="cancel" ${running ? "" : "disabled"}>取消</button>
-          <button class="mini" data-act="delete" ${it.ready || running ? "" : "disabled"}>删除</button>
+          <button class="mini" data-act="delete" ${it.ready || running || partial ? "" : "disabled"}>删除</button>
         </div>
       </div>`;
     });

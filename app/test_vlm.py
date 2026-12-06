@@ -2,10 +2,13 @@
 
 运行：python app/test_vlm.py
 """
+import hashlib
+import http.server
 import math
 import shutil
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -180,10 +183,55 @@ def _wait_done(mid, timeout=10.0):
     return st
 
 
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class _RangeHandler(http.server.BaseHTTPRequestHandler):
+    """支持 Range 的极简下载源；served 记录每次请求的起始偏移。"""
+
+    payload = b""
+    served = []
+    delay = 0.0
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        total = len(self.payload)
+        start = 0
+        rng = self.headers.get("Range") or ""
+        if rng.startswith("bytes="):
+            start = int(rng.split("=", 1)[1].split("-")[0])
+        _RangeHandler.served.append(start)
+        body = self.payload[start:]
+        self.send_response(206 if start else 200)
+        if start:
+            self.send_header("Content-Range", f"bytes {start}-{total - 1}/{total}")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        for i in range(0, len(body), 8192):
+            self.wfile.write(body[i:i + 8192])
+            self.wfile.flush()
+            if self.delay:
+                time.sleep(self.delay)
+
+
+def _serve(payload: bytes, delay: float = 0.0):
+    _RangeHandler.payload = payload
+    _RangeHandler.served = []
+    _RangeHandler.delay = delay
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RangeHandler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    return httpd, f"http://127.0.0.1:{httpd.server_port}/blob.bin"
+
+
 def test_download_roundtrip():
     tmp = Path(tempfile.mkdtemp(prefix="vlm-dl-"))
     src = tmp / "blob.bin"
-    src.write_bytes(b"z" * 4096)
+    data = b"z" * 4096
+    src.write_bytes(data)
     root = tmp / "root"
     old_root, old_mirrors = vlm.ROOT_DIR, vlm._MIRRORS
     fake = {
@@ -191,8 +239,8 @@ def test_download_roundtrip():
         "uncertain_p": 0.5, "line_low": 0.9, "note": "",
         "model": "m/model.bin", "mmproj": "m/mmproj.bin",
         "files": {
-            "model": {"repo": "a/b", "file": "model.bin", "bytes": 4096, "sha256": "0" * 64},
-            "mmproj": {"repo": "a/b", "file": "mmproj.bin", "bytes": 4096, "sha256": "0" * 64},
+            "model": {"repo": "a/b", "file": "model.bin", "bytes": len(data), "sha256": _sha(data)},
+            "mmproj": {"repo": "a/b", "file": "mmproj.bin", "bytes": len(data), "sha256": _sha(data)},
         },
     }
     vlm.ROOT_DIR = root
@@ -216,6 +264,96 @@ def test_download_roundtrip():
         vlm._dl.pop("__fake", None)
         vlm.ROOT_DIR = old_root
         vlm._MIRRORS = old_mirrors
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_download_resume():
+    """续传：预置半个 .part → 只从断点请求；取消保留 .part，再下能接上。"""
+    tmp = Path(tempfile.mkdtemp(prefix="vlm-resume-"))
+    root = tmp / "root"
+    data = bytes(range(256)) * 1600  # 409600 字节
+    httpd, url = _serve(data, delay=0.004)
+    old_root, old_mirrors = vlm.ROOT_DIR, vlm._MIRRORS
+    vlm.ROOT_DIR = root
+    vlm._MIRRORS = (url,)
+    spec = {"repo": "a/b", "file": "m.bin", "bytes": len(data), "sha256": _sha(data)}
+    vlm.MODELS["__resume"] = {
+        "label": "resume", "name": "resume", "license": "test", "size_mb": 1,
+        "uncertain_p": 0.5, "line_low": 0.9, "note": "",
+        "model": "m/model.bin", "mmproj": "m/mmproj.bin",
+        "files": {"model": spec, "mmproj": dict(spec, file="m2.bin", sha256=_sha(data))},
+    }
+    try:
+        part = root / "m/model.bin.part"
+        part.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(data[:200_000])
+        vlm.start_download("__resume")
+        st = _wait_done("__resume", timeout=30)
+        check("resume done", st["state"] == "done", str(st))
+        check("resume ranged", 200_000 in _RangeHandler.served, str(_RangeHandler.served))
+        check("resume hash ok", hashlib.sha256((root / "m/model.bin").read_bytes()).hexdigest() == _sha(data))
+        check("resume size ok", (root / "m/model.bin").stat().st_size == len(data))
+
+        # 取消必须保留 .part（这是续传的前提）：直接把 cancel 标记置上再跑 _fetch
+        part2 = root / "m/model.bin.part"
+        part2.write_bytes(data[:100_000])
+        vlm._dl["__resume"] = {"state": "running", "done": 0, "total": 0, "error": None, "cancel": True}
+        raised = False
+        try:
+            vlm._fetch(url, part2, spec, "__resume", 0)
+        except vlm._Cancelled:
+            raised = True
+        check("cancel raises", raised)
+        check("cancel keeps part", part2.exists() and part2.stat().st_size == 100_000,
+              str(part2.stat().st_size if part2.exists() else -1))
+
+        # 取消后重新开始：从 100000 字节处接着下，最后校验通过
+        vlm._dl.pop("__resume", None)
+        (root / "m/model.bin").unlink()
+        _RangeHandler.served.clear()
+        vlm.start_download("__resume")
+        st3 = _wait_done("__resume", timeout=30)
+        check("resume after cancel done", st3["state"] == "done", str(st3))
+        check("resume after cancel ranged", 100_000 in _RangeHandler.served, str(_RangeHandler.served))
+    finally:
+        vlm.MODELS.pop("__resume", None)
+        vlm._dl.pop("__resume", None)
+        vlm.ROOT_DIR = old_root
+        vlm._MIRRORS = old_mirrors
+        httpd.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_download_hash_mismatch():
+    """内容与清单 sha256 不符：报错并删掉半成品，不留可用的假文件。"""
+    tmp = Path(tempfile.mkdtemp(prefix="vlm-hash-"))
+    root = tmp / "root"
+    httpd, url = _serve(b"x" * 2048)
+    old_root, old_mirrors = vlm.ROOT_DIR, vlm._MIRRORS
+    vlm.ROOT_DIR = root
+    vlm._MIRRORS = (url,)
+    vlm.MODELS["__hash"] = {
+        "label": "hash", "name": "hash", "license": "test", "size_mb": 1,
+        "uncertain_p": 0.5, "line_low": 0.9, "note": "",
+        "model": "m/model.bin", "mmproj": "m/mmproj.bin",
+        "files": {
+            "model": {"repo": "a/b", "file": "m.bin", "bytes": 2048, "sha256": _sha(b"y" * 2048)},
+            "mmproj": {"repo": "a/b", "file": "p.bin", "bytes": 2048, "sha256": _sha(b"y" * 2048)},
+        },
+    }
+    try:
+        vlm.start_download("__hash")
+        st = _wait_done("__hash", timeout=20)
+        check("hash state", st["state"] == "error", str(st))
+        check("hash error msg", "校验失败" in (st["error"] or ""), str(st))
+        check("hash no file", not (root / "m/model.bin").exists())
+        check("hash no part", not (root / "m/model.bin.part").exists())
+    finally:
+        vlm.MODELS.pop("__hash", None)
+        vlm._dl.pop("__hash", None)
+        vlm.ROOT_DIR = old_root
+        vlm._MIRRORS = old_mirrors
+        httpd.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -256,7 +394,8 @@ def main():
         test_tiers_registered, test_models_status, test_char_probs, test_split_lines,
         test_align_equal, test_align_merge, test_align_split, test_align_empty, test_line_dict,
         test_align_ranges, test_alignment_check, test_polish_lines, test_page_vlm_fields,
-        test_download_specs, test_download_roundtrip, test_download_size_mismatch,
+        test_download_specs, test_download_roundtrip, test_download_resume,
+        test_download_hash_mismatch, test_download_size_mismatch,
     ]
     for fn in tests:
         print(fn.__name__)

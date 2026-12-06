@@ -176,22 +176,28 @@ DP 后 0.944（首行标题被并入第一段）。**行数差太大时对齐会
 - 落盘：`models/vlm/<id>/<原文件名>`；下载中写 `<name>.part`，**长度与清单一致（容差 1%）**
   才原子改名，半截文件不会被当成可用模型。
 - 状态机：`idle → running → done / error / cancelled`，全局 `_dl` 字典 + 后台线程，
-  `done/total` 字节数驱动前端进度条；取消是「置标记 + 下一个 chunk 退出 + 删 .part」。
+  `done/total` 字节数驱动前端进度条。**取消不再删 `.part`**，重新点「继续」时从已有
+  字节数续传。
 - 完整性：`_file_ok()` 按清单字节数判定，`is_ready()` 要求 model 与 mmproj 都合格，
   所以「下了一半」「换了别名」都会被挡住，档位下拉相应置灰。
-- 接口：`GET /api/vlm/models`（带 `state/done/total/error/files`）、
-  `POST /api/vlm/download|cancel|delete`、`POST /api/vlm/stop`。
+- 断点续传（P4 ④）：`_fetch()` 先读已有 `.part` 并喂进 sha256，有内容就带
+  `Range: bytes=<have>-`；只有服务端回 `206` 才接着写（`ab`），否则截断重下并重置哈希。
+  每块校验 `st["done"] = base + written`；跑完再核对**节点字节数**与**整文件 sha256**，
+  任一不符就删 `.part` 报错（「校验失败（sha256 …）」/「大小不符」），不会留下坏文件。
+- 接口：`GET /api/vlm/models`（带 `state/done/total/error/files/partial`）、
+  `POST /api/vlm/download|cancel|delete`、`POST /api/vlm/stop`；`partial` 是磁盘上
+  `.part` 之和，供前端显示「已下 X，可续传」并把按钮换成「继续」。
 - 前端：`app/web/features/bindings/settings.js` 的 `renderVlmList()` 渲染三行
-  （名称/大小/许可/进度条/状态/下载·取消·删除），下载中每 1.2 s 轮询一次，
+  （名称/大小/许可/进度条/状态/下载·继续·取消·删除），下载中每 1.2 s 轮询一次，
   完成后自动刷新档位下拉并解除置灰；路由在 `app/web/services/http/settings.js`。
-- 验收：`python app\test_vlm.py` → `VLM UNIT OK`（新增 4 组：清单合法性、file:// 回环下载、
-  大小不符报错、删除/幂等/取消）；端到端 `_e2e_vlm_dl.py` 实测
-  「未下载 0% → 下载中 47%（584 MB / 1.22 GB）→ 取消 → cancelled 且 .part 已清理」。
+- 验收：`python app\test_vlm.py` → `VLM UNIT OK`（清单合法性、file:// 回环下载、
+  **Range 续传**（预置 200 KB `.part` → 断言服务端收到 `Range` 偏移、哈希与大小正确）、
+  取消保留 `.part`、**sha256 不符**、大小不符、删除/幂等/取消）；端到端 `_e2e_vlm_dl.py` 实测
+  「未下载 → 下载中 46%（580 MB / 1.22 GB）→ 取消 → 已暂停（已下 32 MB，可续传）→
+  继续 → done 1,310,887,648 字节、`.part` 消失、mmproj 732,938,240 就绪」。
 
 ### 仍未做
 
-- 断点续传：当前取消即丢弃 `.part`，重下从 0 开始（ModelScope 支持 Range，但
-  `urllib` 的 Range 重试我们刻意没做——之前踩过「续传把文件写坏」的坑，宁可重下）。
 - 许可提示只显示文本（腾讯许可的 HunyuanOCR 不随仓库分发，需用户自行确认用途）。
 
 ## 10. P4 可信度守卫（已完成）
@@ -227,8 +233,14 @@ VLM 档位的两个已知风险：**行框可能错位**、**模型偷偷把句�
 
 ### 仍未做
 
-- VLM 页面的「精修档只重跑低分行所在页」：目前精修流程是 RapidOCR 专属，VLM 下不适用。
+- VLM 页面的「精修档只重跑低分行所在页」：目前精修流程是 RapidOCR 专属，VLM 下不适用（用户已明确不做）。
 - 字符级不确定度还没画到正文（`Line.chars/uncertain` 已在结果里，但 `page_payload` 的 `lines`
   只给 `{i,text,score,box,acked}`，前端没有渲染入口）。
+
+## 11. P4 ④ 断点续传（已完成）
+
+见第 9 节「断点续传（P4 ④）」：取消保留 `.part`、`Range` 续传、写完核对字节数 + sha256。
+`app/test_vlm.py` 的 `test_download_resume` 覆盖两件事：预置半截文件后只请求剩余区间、
+校验通过；取消时保留 `.part`，再次下载仍从已有偏移继续。
 
 

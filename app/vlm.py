@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import atexit
 import base64
+import hashlib
 import io
 import json
 import math
@@ -167,6 +168,19 @@ def is_ready(model_id: str) -> bool:
     return all(_file_ok(ROOT_DIR / info[kind], spec) for kind, spec in info["files"].items())
 
 
+def _partial_bytes(info: dict) -> int:
+    """已下载但还没完成的字节数（.part 文件之和）。"""
+    total = 0
+    for kind in info["files"]:
+        part = part_path(ROOT_DIR / info[kind])
+        try:
+            if part.is_file():
+                total += part.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
 def models_status() -> list[dict]:
     out = []
     for mid, info in MODELS.items():
@@ -197,6 +211,8 @@ def models_status() -> list[dict]:
                 }
                 for kind, spec in info["files"].items()
             ],
+            # 磁盘上的半截文件（.part）字节数：取消/重启后据此提示「可续传」
+            "partial": _partial_bytes(info),
         }
         if not ready:
             names = [row["name"] for row in item["files"] if not row["ready"]]
@@ -301,20 +317,58 @@ def delete_model(model_id: str) -> tuple[bool, str]:
     return True, f"已删除 {removed} 个文件"
 
 
-def _fetch(url: str, dest: Path, model_id: str) -> None:
-    req = urllib.request.Request(url, headers={"User-Agent": "LocalOCR/1.0"})
-    with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as fh:
-        while True:
-            if _cancelled(model_id):
-                raise _Cancelled()
-            chunk = resp.read(_DL_CHUNK)
-            if not chunk:
-                break
-            fh.write(chunk)
-            with _dl_lock:
-                st = _dl.get(model_id)
-                if st is not None:
-                    st["done"] += len(chunk)
+def _fetch(url: str, part: Path, spec: dict, model_id: str, base: int) -> None:
+    """下载一份权重到 .part，支持断点续传；结束时校验大小与 sha256。
+
+    base 是「前面文件已经计入的字节数」，用来算整体进度。
+    失败一律删掉 .part —— 宁可重下，也不留下可能是坏的半成品。
+    """
+    expected = spec["bytes"]
+    have = part.stat().st_size if part.exists() else 0
+    if have >= expected:
+        part.unlink()
+        have = 0
+    digest = hashlib.sha256()
+    if have:
+        with part.open("rb") as fh:  # 续传前先把已有部分喂进哈希
+            while True:
+                block = fh.read(_DL_CHUNK)
+                if not block:
+                    break
+                digest.update(block)
+    headers = {"User-Agent": "LocalOCR/1.0"}
+    if have:
+        headers["Range"] = f"bytes={have}-"
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        resuming = have > 0 and resp.status == 206
+        if not resuming:
+            # 源不支持 Range（返回 200）或本来就是新的：从头写
+            have = 0
+            digest = hashlib.sha256()
+        written = have
+        with part.open("ab" if resuming else "wb") as fh:
+            while True:
+                if _cancelled(model_id):
+                    raise _Cancelled()
+                block = resp.read(_DL_CHUNK)
+                if not block:
+                    break
+                fh.write(block)
+                digest.update(block)
+                written += len(block)
+                with _dl_lock:
+                    st = _dl.get(model_id)
+                    if st is not None:
+                        st["done"] = base + written
+    size = part.stat().st_size
+    if size != expected:
+        part.unlink(missing_ok=True)
+        raise RuntimeError(f"{spec['file']} 大小不符（{size} / {expected} 字节）")
+    actual = digest.hexdigest()
+    if actual != spec["sha256"]:
+        part.unlink(missing_ok=True)
+        raise RuntimeError(f"{spec['file']} 校验失败（sha256 {actual[:12]}…）")
 
 
 def _download_worker(model_id: str) -> None:
@@ -330,28 +384,28 @@ def _download_worker(model_id: str) -> None:
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             part = part_path(target)
-            part.unlink(missing_ok=True)
+            base = _dl[model_id]["done"] if model_id in _dl else 0
+            if part.exists() and part.stat().st_size >= spec["bytes"]:
+                part.unlink(missing_ok=True)  # 半截文件比目标还大，八成是坏的
+            existing = part.stat().st_size if part.exists() else 0
+            if model_id in _dl:
+                _dl[model_id]["done"] = base + existing
             last_error = None
             for url in download_urls(spec):
-                before = _dl[model_id]["done"] if model_id in _dl else 0
                 try:
-                    _fetch(url, part, model_id)
-                    if not _file_ok(part, spec):
-                        last_error = f"{spec['file']} 大小不符（{part.stat().st_size} 字节）"
-                        part.unlink(missing_ok=True)
-                    else:
-                        part.replace(target)
-                        last_error = None
-                        break
+                    _fetch(url, part, spec, model_id, base)
+                    part.replace(target)
+                    last_error = None
+                    break
                 except _Cancelled:
-                    part.unlink(missing_ok=True)
+                    # 取消时保留 .part：下次从这里接着下
                     raise
                 except Exception as exc:  # 换下一个镜像重试
                     last_error = f"{type(exc).__name__}: {exc}"
                     part.unlink(missing_ok=True)
                     with _dl_lock:
                         if model_id in _dl:
-                            _dl[model_id]["done"] = before
+                            _dl[model_id]["done"] = base
             if last_error:
                 raise RuntimeError(last_error)
         _set_state(model_id, state="done", cancel=False)
