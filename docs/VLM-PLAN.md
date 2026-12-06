@@ -160,8 +160,37 @@ DP 后 0.944（首行标题被并入第一段）。**行数差太大时对齐会
 
 ### 待办
 
-- **P3 下载器**：设置页每个模型一行（大小/许可/进度/删除），走 ModelScope、Range 续传、SHA256；
-  现在模型是手工放进 `models/vlm/<id>/` 的。
 - **P4 标定**：`boxes_stale` 守卫、疑似润色折叠/标红（设置项）、更多真实手稿页面标定阈值。
 - 精修档（`refine`）目前对 VLM 页无效：VLM 档没有逐行 confidence 的 rapidocr 语义，
   且重跑一页要 20–50 s，后续改成「只对低分行所在页整体重跑并比对」。
+
+## 9. P3 下载器（已完成）
+
+模型权重不进仓库，用户在**设置页 → 精修模型（VLM，按需下载）**里逐行下载。
+
+- 清单：`app/vlm.py` 的 `MODELS[id]["files"]` 固定 `repo / file / bytes / sha256`
+  （字节数与 sha256 取自 ModelScope 的 `repo/files` API，逐个核对过）。
+- 来源：`download_urls()` 生成两个候选项，先 **ModelScope**
+  （`modelscope.cn/models/<repo>/resolve/master/<file>`），失败自动退 **hf-mirror**
+  （`hf-mirror.com/<repo>/resolve/main/<file>`）。
+- 落盘：`models/vlm/<id>/<原文件名>`；下载中写 `<name>.part`，**长度与清单一致（容差 1%）**
+  才原子改名，半截文件不会被当成可用模型。
+- 状态机：`idle → running → done / error / cancelled`，全局 `_dl` 字典 + 后台线程，
+  `done/total` 字节数驱动前端进度条；取消是「置标记 + 下一个 chunk 退出 + 删 .part」。
+- 完整性：`_file_ok()` 按清单字节数判定，`is_ready()` 要求 model 与 mmproj 都合格，
+  所以「下了一半」「换了别名」都会被挡住，档位下拉相应置灰。
+- 接口：`GET /api/vlm/models`（带 `state/done/total/error/files`）、
+  `POST /api/vlm/download|cancel|delete`、`POST /api/vlm/stop`。
+- 前端：`app/web/features/bindings/settings.js` 的 `renderVlmList()` 渲染三行
+  （名称/大小/许可/进度条/状态/下载·取消·删除），下载中每 1.2 s 轮询一次，
+  完成后自动刷新档位下拉并解除置灰；路由在 `app/web/services/http/settings.js`。
+- 验收：`python app\test_vlm.py` → `VLM UNIT OK`（新增 4 组：清单合法性、file:// 回环下载、
+  大小不符报错、删除/幂等/取消）；端到端 `_e2e_vlm_dl.py` 实测
+  「未下载 0% → 下载中 47%（584 MB / 1.22 GB）→ 取消 → cancelled 且 .part 已清理」。
+
+### 仍未做
+
+- 断点续传：当前取消即丢弃 `.part`，重下从 0 开始（ModelScope 支持 Range，但
+  `urllib` 的 Range 重试我们刻意没做——之前踩过「续传把文件写坏」的坑，宁可重下）。
+- 许可提示只显示文本（腾讯许可的 HunyuanOCR 不随仓库分发，需用户自行确认用途）。
+

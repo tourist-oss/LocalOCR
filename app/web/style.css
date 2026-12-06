@@ -2474,3 +2474,16 @@ body.focus #app { grid-template-columns: 0 0 0 minmax(0, 1fr); }
 .mig-list li:last-child { border-bottom: 0; }
 .mig-list .mig-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mig-list .mig-meta { color: var(--fg-faint); font-size: 10.5px; }
+
+/* 设置页：VLM 模型下载器 */
+.vlm-field > span { margin-bottom: 2px; }
+.vlm-list { display: flex; flex-direction: column; gap: 8px; }
+.vlm-row { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; background: var(--bg-soft, transparent); }
+.vlm-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.vlm-head b { font-size: 12px; white-space: nowrap; }
+.vlm-meta { color: var(--fg-faint); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vlm-bar { height: 4px; margin: 5px 0 4px; border-radius: 2px; background: var(--border); overflow: hidden; }
+.vlm-bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.3s linear; }
+.vlm-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.vlm-state { flex: 1 0 100%; color: var(--fg-faint); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vlm-foot > button { flex: 0 0 auto; padding: 1px 10px; white-space: nowrap; }

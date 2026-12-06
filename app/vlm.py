@@ -67,6 +67,20 @@ MODELS = {
         "uncertain_p": 0.70,
         "line_low": 0.92,
         "note": "手写质量与速度最好，推荐做默认精修档",
+        "files": {
+            "model": {
+                "repo": "ggml-org/HunyuanOCR-GGUF",
+                "file": "HunyuanOCR-Q8_0.gguf",
+                "bytes": 577_949_408,
+                "sha256": "cdafc794cafeae377868d7a40a70e282a737e39abe77c0d8b73614447b364a21",
+            },
+            "mmproj": {
+                "repo": "ggml-org/HunyuanOCR-GGUF",
+                "file": "mmproj-HunyuanOCR-Q8_0.gguf",
+                "bytes": 732_938_240,
+                "sha256": "b77913164ff73d4c0dc4d994e236ed72bacbbe5c5db1ec9b2828627b46c32804",
+            },
+        },
     },
     "glm": {
         "label": "GLM VLM",
@@ -78,6 +92,20 @@ MODELS = {
         "uncertain_p": 0.70,
         "line_low": 0.90,
         "note": "行结构最稳，适合需要精确行框的页",
+        "files": {
+            "model": {
+                "repo": "ggml-org/GLM-OCR-GGUF",
+                "file": "GLM-OCR-Q8_0.gguf",
+                "bytes": 950_433_408,
+                "sha256": "45bc244a6446aff850521dc41f18bc8d7105ad5f0c2c8c28af04e7cc4f4d50b1",
+            },
+            "mmproj": {
+                "repo": "ggml-org/GLM-OCR-GGUF",
+                "file": "mmproj-GLM-OCR-Q8_0.gguf",
+                "bytes": 484_403_648,
+                "sha256": "9c4b58e33e316ed142eb5dcb41abec3844d3e6e5dc361ffb782c3fa9d175141f",
+            },
+        },
     },
     "dots": {
         "label": "dots VLM",
@@ -89,6 +117,20 @@ MODELS = {
         "uncertain_p": 0.60,
         "line_low": 0.86,
         "note": "整页转写通顺但最慢，实验性档位",
+        "files": {
+            "model": {
+                "repo": "prithivMLmods/dots.ocr-GGUF",
+                "file": "dots.ocr.Q4_K_M.gguf",
+                "bytes": 1_117_318_944,
+                "sha256": "ab7df815ff1b4f80cb4f0f68abcc7e1e649d31f40935a2bdb568d63cb9cd3f9d",
+            },
+            "mmproj": {
+                "repo": "prithivMLmods/dots.ocr-GGUF",
+                "file": "dots.ocr.mmproj-q8_0.gguf",
+                "bytes": 1_344_068_544,
+                "sha256": "ef820624ff0cb6f34adac3d421ce92418459926da376ebd8bae6782ed0689716",
+            },
+        },
     },
 }
 
@@ -111,16 +153,25 @@ def model_paths(model_id: str) -> tuple[Path, Path]:
     return ROOT_DIR / info["model"], ROOT_DIR / info["mmproj"]
 
 
+def _file_ok(path: Path, spec: dict) -> bool:
+    """文件在、大小与清单一致（容差 1%，下限 64 字节）。半截文件会被判为不可用。"""
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return False
+    return abs(size - spec["bytes"]) <= max(64, spec["bytes"] // 100)
+
+
 def is_ready(model_id: str) -> bool:
-    """模型与 mmproj 都在、且不是半截文件（> 1 MB 且是 2 的倍数大小的坏文件由用户自查）。"""
-    model, mmproj = model_paths(model_id)
-    return model.is_file() and model.stat().st_size > 1_000_000 and mmproj.is_file() and mmproj.stat().st_size > 1_000_000
+    info = MODELS[model_id]
+    return all(_file_ok(ROOT_DIR / info[kind], spec) for kind, spec in info["files"].items())
 
 
 def models_status() -> list[dict]:
     out = []
     for mid, info in MODELS.items():
         ready = is_ready(mid)
+        dl = download_status(mid)
         item = {
             "id": mid,
             "label": info["label"],
@@ -132,13 +183,182 @@ def models_status() -> list[dict]:
             "note": info["note"],
             "ready": ready,
             "running": _server["id"] == mid and _server["proc"] is not None and _server["proc"].poll() is None,
+            # 下载器状态（P3）
+            "state": dl["state"],
+            "done": dl["done"],
+            "total": dl["total"] or sum(spec["bytes"] for spec in info["files"].values()),
+            "error": dl["error"],
+            "files": [
+                {
+                    "kind": kind,
+                    "name": spec["file"],
+                    "bytes": spec["bytes"],
+                    "ready": _file_ok(ROOT_DIR / info[kind], spec),
+                }
+                for kind, spec in info["files"].items()
+            ],
         }
         if not ready:
-            model, mmproj = model_paths(mid)
-            missing = [p.name for p in (model, mmproj) if not p.is_file()]
-            item["reason"] = ("缺少 " + "、".join(missing)) if missing else "模型文件不完整"
+            names = [row["name"] for row in item["files"] if not row["ready"]]
+            item["reason"] = ("缺少 " + "、".join(names)) if names else "模型文件不完整"
         out.append(item)
     return out
+
+
+# ------------------------------------------------------------------ 下载器
+# 权重不进仓库，由用户在设置页按需下载；只用公开镜像，软件本身不附带任何模型。
+_dl_lock = threading.Lock()
+_dl: dict[str, dict] = {}
+_DL_CHUNK = 1 << 20
+# 首选魔搭（国内直连），失败退 hf-mirror
+_MIRRORS = (
+    "https://modelscope.cn/models/{repo}/resolve/master/{file}",
+    "https://hf-mirror.com/{repo}/resolve/main/{file}",
+)
+
+
+class _Cancelled(Exception):
+    """用户取消下载。"""
+
+
+def download_urls(spec: dict) -> list[str]:
+    """同一份文件的可选来源，按优先级排列。"""
+    return [tpl.format(repo=spec["repo"], file=spec["file"]) for tpl in _MIRRORS]
+
+
+def part_path(target: Path) -> Path:
+    """下载中的临时文件：<name>.part，完成后原子改名。"""
+    return target.parent / (target.name + ".part")
+
+
+def download_status(model_id: str) -> dict:
+    with _dl_lock:
+        st = _dl.get(model_id)
+        if st is None:
+            return {"state": "idle", "done": 0, "total": 0, "error": None}
+        return {"state": st["state"], "done": st["done"], "total": st["total"], "error": st["error"]}
+
+
+def _set_state(model_id: str, **kw) -> None:
+    with _dl_lock:
+        st = _dl.setdefault(
+            model_id,
+            {"state": "idle", "done": 0, "total": 0, "error": None, "cancel": False},
+        )
+        st.update(kw)
+
+
+def _cancelled(model_id: str) -> bool:
+    with _dl_lock:
+        st = _dl.get(model_id)
+        return bool(st and st.get("cancel"))
+
+
+def start_download(model_id: str) -> tuple[bool, str]:
+    """开始下载该模型缺失的文件；已在运行则直接返回提示。"""
+    if model_id not in MODELS:
+        return False, f"未知 VLM 档位: {model_id}"
+    if is_ready(model_id):
+        return False, "模型已就绪，无需下载"
+    with _dl_lock:
+        st = _dl.get(model_id)
+        if st and st["state"] == "running":
+            return False, "正在下载中"
+        total = sum(spec["bytes"] for spec in MODELS[model_id]["files"].values())
+        _dl[model_id] = {"state": "running", "done": 0, "total": total, "error": None, "cancel": False}
+    threading.Thread(target=_download_worker, args=(model_id,), daemon=True, name=f"vlm-dl-{model_id}").start()
+    return True, "已开始下载"
+
+
+def cancel_download(model_id: str) -> tuple[bool, str]:
+    with _dl_lock:
+        st = _dl.get(model_id)
+        if not st or st["state"] != "running":
+            return False, "当前没有下载任务"
+        st["cancel"] = True
+    return True, "正在停止"
+
+
+def delete_model(model_id: str) -> tuple[bool, str]:
+    """删除已下载的模型文件（推理服务在跑就先停）。"""
+    if model_id not in MODELS:
+        return False, f"未知 VLM 档位: {model_id}"
+    cancel_download(model_id)
+    with _lock:
+        if _server.get("id") == model_id:
+            _stop_locked()
+    removed = 0
+    for kind in MODELS[model_id]["files"]:
+        target = ROOT_DIR / MODELS[model_id][kind]
+        for path in (target, part_path(target)):
+            try:
+                if path.is_file():
+                    path.unlink()
+                    removed += 1
+            except OSError:
+                pass
+    _set_state(model_id, state="idle", done=0, error=None, cancel=False)
+    return True, f"已删除 {removed} 个文件"
+
+
+def _fetch(url: str, dest: Path, model_id: str) -> None:
+    req = urllib.request.Request(url, headers={"User-Agent": "LocalOCR/1.0"})
+    with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as fh:
+        while True:
+            if _cancelled(model_id):
+                raise _Cancelled()
+            chunk = resp.read(_DL_CHUNK)
+            if not chunk:
+                break
+            fh.write(chunk)
+            with _dl_lock:
+                st = _dl.get(model_id)
+                if st is not None:
+                    st["done"] += len(chunk)
+
+
+def _download_worker(model_id: str) -> None:
+    info = MODELS[model_id]
+    try:
+        for kind, spec in info["files"].items():
+            if _cancelled(model_id):
+                raise _Cancelled()
+            target = ROOT_DIR / info[kind]
+            if _file_ok(target, spec):
+                with _dl_lock:
+                    _dl[model_id]["done"] += spec["bytes"]
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            part = part_path(target)
+            part.unlink(missing_ok=True)
+            last_error = None
+            for url in download_urls(spec):
+                before = _dl[model_id]["done"] if model_id in _dl else 0
+                try:
+                    _fetch(url, part, model_id)
+                    if not _file_ok(part, spec):
+                        last_error = f"{spec['file']} 大小不符（{part.stat().st_size} 字节）"
+                        part.unlink(missing_ok=True)
+                    else:
+                        part.replace(target)
+                        last_error = None
+                        break
+                except _Cancelled:
+                    part.unlink(missing_ok=True)
+                    raise
+                except Exception as exc:  # 换下一个镜像重试
+                    last_error = f"{type(exc).__name__}: {exc}"
+                    part.unlink(missing_ok=True)
+                    with _dl_lock:
+                        if model_id in _dl:
+                            _dl[model_id]["done"] = before
+            if last_error:
+                raise RuntimeError(last_error)
+        _set_state(model_id, state="done", cancel=False)
+    except _Cancelled:
+        _set_state(model_id, state="cancelled", cancel=False)
+    except Exception as exc:
+        _set_state(model_id, state="error", error=f"{type(exc).__name__}: {exc}")
 
 
 def server_binary() -> Path | None:

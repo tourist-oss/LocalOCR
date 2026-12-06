@@ -9,4 +9,7 @@ export const settingsApi = {
   applyRules: () => postJSON("/api/rules/apply", {}),
   vlmModels: () => getJSON("/api/vlm/models"),
   vlmStop: () => postJSON("/api/vlm/stop", {}),
+  vlmDownload: (id) => postJSON("/api/vlm/download", { id }),
+  vlmCancel: (id) => postJSON("/api/vlm/cancel", { id }),
+  vlmDelete: (id) => postJSON("/api/vlm/delete", { id }),
 };

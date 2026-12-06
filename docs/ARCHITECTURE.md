@@ -192,15 +192,18 @@ VLM 档（`VLM_TIERS = ("hunyuan", "glm", "dots")`）。选择机制只有一处
 
 | 关注点 | 实现 |
 | --- | --- |
-| 模型清单 | `MODELS` 表：文件名、quant、大小、许可、默认置信度阈值 `uncertain_p`、行级阈值 `line_low` |
+| 模型清单 | `MODELS` 表：文件名、quant、大小、许可、默认置信度阈值 `uncertain_p`、行级阈值 `line_low`；`files` 里固定每份权重的 `repo/file/bytes/sha256` |
 | 进程托管 | `ensure_server(model_id)` 起 `llama-server`（`--jinja`、`-ngl 0`、`-b 2048 -ub 1024`），同模型复用，300 s 健康检查，日志 `logs/vlm-<id>.log`；`atexit` 收尾 |
+| 按需下载 | `start_download/cancel_download/delete_model`：后台线程，先 ModelScope 后 hf-mirror，写 `<name>.part`，大小与清单一致才改名；状态 `idle/running/done/error/cancelled` 供前端轮询 |
 | 逐 token 置信度 | `/v1/chat/completions` 带 `logprobs + top_logprobs=3`，把 token 概率摊到字符上；一个 token 多字则同分 |
 | 框 | 模型不给框（llama.cpp 下拿不到 grounding），用 `small` 档 RapidOCR 的 det 框 + DP 对齐：最小化 `log((该行字数+1)/(所覆盖框字数之和+1))²` |
 
 `Line` 多了 `chars`（`[{"c","p"}]`）与 `uncertain`（低置信字符下标），
 `Line.to_dict()` 只在 `chars` 非空时输出这两个键，所以旧数据与旧前端不受影响。
 
-路由：`GET /api/vlm/models`（就绪状态、缺哪个文件、默认阈值）、`POST /api/vlm/stop`。
+路由：`GET /api/vlm/models`（就绪状态、缺哪个文件、下载进度、默认阈值）、
+`POST /api/vlm/download|cancel|delete|stop`。模型权重不进仓库（`.gitignore` 有 `models/`），
+软件本身不附带任何权重。
 
 **约束**：VLM 的输出永远只是「识别副本」，不会自动写进正文或草稿；是否采用由人决定。
 
