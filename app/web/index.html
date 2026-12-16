@@ -110,8 +110,18 @@
             <option value="medium">medium（3–5 秒/张，更准）</option>
             <option value="hand">hand（PP-OCRv5 server，5–10 秒/张，潦草手写）</option>
             <option value="tiny">tiny（最快，精度低）</option>
+            <option value="hunyuan" data-vlm data-label="hunyuan · 混元 VLM（手写最准，约 20 秒/页）">hunyuan · 混元 VLM（手写最准，约 20 秒/页）</option>
+            <option value="glm" data-vlm data-label="glm · GLM VLM（行框最稳，约 26 秒/页）">glm · GLM VLM（行框最稳，约 26 秒/页）</option>
+            <option value="dots" data-vlm data-label="dots · dots VLM（最通顺但最慢）">dots · dots VLM（最通顺但最慢）</option>
           </select>
         </label>
+        <p class="hint" id="vlm-hint" hidden></p>
+        <div class="field vlm-field">
+          <span>精修模型（VLM，按需下载）</span>
+          <div class="vlm-list" id="vlm-list">
+            <p class="hint" id="vlm-list-empty">加载中…</p>
+          </div>
+        </div>
         <label class="field"><span>字号 <b id="set-font-val">15</b>px</span>
           <input id="set-font" type="range" min="10" max="28" step="1" value="15">
         </label>
@@ -137,6 +147,13 @@
         <label class="field checkbox"><input id="set-link-boxes" type="checkbox" checked><span>原图叠加识别框（文本行 ↔ 原图联动）</span></label>
         <label class="field checkbox"><input id="set-refine" type="checkbox" checked><span>低置信行二次识别（按行放大重跑，更准但慢一些）</span></label>
         <label class="field checkbox"><input id="set-original" type="checkbox"><span>显示识别原文对照（只读一列，改过的行标黄，Ctrl+Alt+D）</span></label>
+        <label class="field"><span>疑似被模型润色的行</span>
+          <select id="set-polish">
+            <option value="collapse">折叠成提示条（默认）</option>
+            <option value="mark">直接在正文里标出来</option>
+            <option value="off">不显示</option>
+          </select>
+        </label>
         <hr>
         <div class="side-sub">图片预处理</div>
         <div class="hint">识别与显示用的是同一张处理后的图，框位置不会错位。改动后点下面的按钮才会对已识别的页生效。<br>手绘插图、印章、页边批注会被版面分析当成文字切成乱行——最有效的办法是导入前用画图把那一块涂白，只留正文。</div>
@@ -240,6 +257,11 @@
         <div id="code-area">
           <div id="highlight"></div>
           <pre id="lex-layer"></pre>
+          <div id="polish-bar" hidden>
+            <span id="polish-text"></span>
+            <button class="mini" id="btn-polish-toggle" title="在正文里标出这些行">查看</button>
+            <button class="mini" id="btn-polish-close" title="这一页先不管">忽略</button>
+          </div>
           <textarea id="editor" spellcheck="false" wrap="off" autocomplete="off"></textarea>
           <div id="empty-state">
             <div class="empty-title">从左侧选择一个文件开始编辑</div>
@@ -665,6 +687,9 @@
           <option value="medium">medium · 准</option>
           <option value="hand">hand · 手写</option>
           <option value="tiny">tiny · 极快</option>
+          <option value="hunyuan" data-vlm data-label="hunyuan · 混元">hunyuan · 混元</option>
+          <option value="glm" data-vlm data-label="glm · GLM">glm · GLM</option>
+          <option value="dots" data-vlm data-label="dots · dots">dots · dots</option>
         </select>
       </div>
       <div class="side-toolbar">
@@ -685,7 +710,7 @@
         </select>
         <button class="mini" id="btn-move-up" title="上移当前文件（Alt+↑）"><svg><use href="#i-up"/></svg></button>
         <button class="mini" id="btn-move-down" title="下移当前文件（Alt+↓）"><svg><use href="#i-down"/></svg></button>
-        <button class="mini" id="btn-clear" title="清空列表（不会删磁盘文件）"><svg><use href="#i-trash"/></svg></button>
+        <button class="mini" id="btn-clear" title="清空手稿列表（卷章与正文稿保留，不删磁盘文件）"><svg><use href="#i-trash"/></svg></button>
       </div>
       <div class="batch-bar" id="batch-bar" hidden>
         <span class="batch-count" id="batch-count">已选 0 页</span>
@@ -714,6 +739,6 @@
 <div id="drag-hint" hidden></div>
 <div id="toast" hidden></div>
 
-<script type="module" src="/web/app.js"></script>
+<script type="module" src="/web/main.js"></script>
 </body>
 </html>

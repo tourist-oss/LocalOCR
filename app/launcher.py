@@ -21,6 +21,7 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 from server import AppState, load_settings, save_settings, start_server  # noqa: E402
+import kernel  # noqa: E402
 
 IMAGE_TYPES = (
     "图片 (*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.tif;*.tiff;*.gif)",
@@ -220,7 +221,22 @@ def main() -> None:
     parser.add_argument("--legacy", action="store_true")
     parser.add_argument("--no-window", action="store_true")
     parser.add_argument("--edge", action="store_true", help="强制用 Edge 应用窗口")
+    parser.add_argument(
+        "--kernel",
+        choices=["auto", "bundled", "system"],
+        default="auto",
+        help="浏览器内核：auto=优先随包固定版，bundled=必须用随包，system=用系统",
+    )
+    parser.add_argument("--doctor", action="store_true", help="打印内核解析结果后退出")
     args = parser.parse_args()
+
+    if args.doctor:
+        print(kernel.doctor(), flush=True)
+        return
+
+    if args.kernel == "bundled" and kernel.bundled_runtime() is None:
+        print("找不到随包 WebView2 运行时：请解压到 runtime/webview2/ 或设置 LOCALOCR_WEBVIEW2_DIR", flush=True)
+        return
 
     if args.legacy:
         run_legacy()
@@ -251,6 +267,7 @@ def main() -> None:
         try:
             import webview
 
+            kernel.configure(args.kernel, webview)
             global WINDOW
             bridge = Bridge()
             window = webview.create_window(

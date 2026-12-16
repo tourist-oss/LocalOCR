@@ -21,6 +21,7 @@ export class TextEditor {
     this.lexLayer = elements.lexLayer || null;
     this.lexHits = [];
     this.targetHits = [];
+    this.polishHits = [];
     this.completeBox = elements.complete || null;
     this.completer = options.completer || null;
     this.completeItems = [];
@@ -172,6 +173,7 @@ export class TextEditor {
     this.ta.value = page.text || "";
     this.originalText = this.ta.value;
     this.lexHits = [];
+    this.polishHits = [];
     this._layoutData = null;
 
     this.reviewLines = new Set();
@@ -211,6 +213,7 @@ export class TextEditor {
     this.ta.value = "";
     this.originalText = "";
     this.lexHits = [];
+    this.polishHits = [];
     this.reviewLines.clear();
     this.strongLines.clear();
     this.ackedLines.clear();
@@ -409,8 +412,14 @@ export class TextEditor {
       this.gutterNodes.push(node);
     }
     this.gutter.textContent = "";
-    this.gutter.appendChild(fragment);
-    this.gutter.scrollTop = this.ta.scrollTop;
+    if (!this._gutterInner) {
+      this._gutterInner = document.createElement("div");
+      this._gutterInner.className = "gutter-inner";
+    }
+    this._gutterInner.textContent = "";
+    this._gutterInner.appendChild(fragment);
+    this.gutter.appendChild(this._gutterInner);
+    this.syncScroll();
   }
 
   buildBands() {
@@ -433,7 +442,7 @@ export class TextEditor {
       this.highlight.appendChild(band);
       this.bands.push(band);
     }
-    this.highlight.scrollTop = this.ta.scrollTop;
+    this.syncScroll();
   }
 
   scheduleBands(delay) {
@@ -459,6 +468,19 @@ export class TextEditor {
     this.syncScroll();
   }
 
+  /** 疑似被模型润色的行：lines = [1 基行号]，整行标出来 */
+  setPolishHits(lines) {
+    this.polishHits = (Array.isArray(lines) ? lines : []).map((line) => ({
+      line: Number(line) || 0,
+      start: 0,
+      end: 1e6,
+      cls: "polish",
+      title: "这一行的字数明显多于原图，可能被模型改写过（只提示，不改字）",
+    }));
+    this.buildLexLayer();
+    this.syncScroll();
+  }
+
   /** 两类标记合并成一条序列（词库命中的波浪线优先，靶点用虚线） */
   marks() {
     const out = [];
@@ -468,6 +490,7 @@ export class TextEditor {
     for (const hit of this.targetHits || []) {
       out.push({ ...hit, cls: "tgt", title: hit.reason || "待核对" });
     }
+    for (const hit of this.polishHits || []) out.push(hit);
     return out;
   }
 
@@ -673,8 +696,12 @@ export class TextEditor {
 
   syncScroll() {
     const top = this.ta.scrollTop;
-    this.gutter.scrollTop = top;
-    this.highlight.scrollTop = top;
+    // 段号槽、红带层没有自己的滚动容器（内容比 textarea 的 45vh 底部留白短），
+    // 用整体平移对齐；之前直接写 scrollTop 在内容不够长时会被钳成 0，滚动时就不跟了。
+    if (this._gutterInner) {
+      this._gutterInner.style.transform = `translateY(${-top}px)`;
+    }
+    this.highlight.style.transform = `translateY(${-top}px)`;
     if (this.lexLayer) {
       // 词库层和 textarea 同坐标系：整体平移即可对齐（含横向滚动）
       this.lexLayer.style.transform = `translate(${-this.ta.scrollLeft}px, ${-top}px)`;

@@ -1022,13 +1022,11 @@ class Lexicon:
         return unique[:MAX_HITS_PER_PAGE]
 
     def detect_cached(self, key: str, text: str, allow_phrase: bool = True) -> list[dict]:
-        with self._lock:
-            stamp = (self._version, len(text), hash(text))
-            hit = self._cache.get(key)
-            if hit and hit[0] == stamp:
-                return hit[1]
+        # 整串建议和纯字级结果是两种东西：缓存键必须分开，否则先跑过整串建议的页
+        # 会被纯字级调用（草稿）误命中，多出一批整串提示
         cache_key = key if allow_phrase else f"{key}:nophrase"
         with self._lock:
+            stamp = (self._version, len(text), hash(text))
             hit = self._cache.get(cache_key)
             if hit and hit[0] == stamp:
                 return hit[1]

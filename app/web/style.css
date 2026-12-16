@@ -896,6 +896,45 @@ body.compare #editor-host {
   border-radius: 2px;
 }
 
+/* 疑似被模型润色的行：淡黄底 + 虚线下划线，只提示不改字 */
+#lex-layer .polish {
+  color: transparent;
+  background: color-mix(in srgb, #d29922 20%, transparent);
+  text-decoration: underline dashed #b8860b;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+  text-decoration-skip-ink: none;
+  border-radius: 2px;
+}
+
+/* 折叠模式下只在编辑区右上角挂一个小提示条 */
+#polish-bar {
+  position: absolute;
+  top: 6px;
+  right: 76px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 10px;
+  border: 1px solid color-mix(in srgb, #d29922 55%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in srgb, #d29922 12%, var(--bg));
+  font-size: 12px;
+  color: var(--fg);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 12%);
+  white-space: nowrap;
+}
+
+#polish-bar[hidden] {
+  display: none;
+}
+
+#polish-bar .mini {
+  padding: 1px 7px;
+  font-size: 12px;
+}
+
 #minimap {
   width: 64px;
   height: 100%;
@@ -904,9 +943,7 @@ body.compare #editor-host {
   border-left: 1px solid var(--border);
   cursor: pointer;
   z-index: 2;
-}
-
-#empty-state {
+}#empty-state {
   position: absolute;
   inset: 0;
   display: grid;
@@ -2474,3 +2511,16 @@ body.focus #app { grid-template-columns: 0 0 0 minmax(0, 1fr); }
 .mig-list li:last-child { border-bottom: 0; }
 .mig-list .mig-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mig-list .mig-meta { color: var(--fg-faint); font-size: 10.5px; }
+
+/* 设置页：VLM 模型下载器 */
+.vlm-field > span { margin-bottom: 2px; }
+.vlm-list { display: flex; flex-direction: column; gap: 8px; }
+.vlm-row { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; background: var(--bg-soft, transparent); }
+.vlm-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.vlm-head b { font-size: 12px; white-space: nowrap; }
+.vlm-meta { color: var(--fg-faint); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vlm-bar { height: 4px; margin: 5px 0 4px; border-radius: 2px; background: var(--border); overflow: hidden; }
+.vlm-bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.3s linear; }
+.vlm-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.vlm-state { flex: 1 0 100%; color: var(--fg-faint); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vlm-foot > button { flex: 0 0 auto; padding: 1px 10px; white-space: nowrap; }

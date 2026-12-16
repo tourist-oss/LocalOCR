@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import io
 import json
 import os
 import re
+import secrets
 import shutil
 import threading
 import time
@@ -72,6 +74,28 @@ PROJECTS_DIR = Path(os.environ.get("LOCALOCR_PROJECTS") or (ROOT_DIR / "projects
 # 项目里记的绝对路径一旦失效就只能重新指定图片）
 UPLOAD_DIR = ROOT_DIR / "uploads"
 LEGACY_UPLOAD_DIR = Path(os.environ.get("TEMP", str(ROOT_DIR))) / "localocr_uploads"
+
+# 本机服务的防伪令牌：网页从 <meta name="ocr-token"> 拿到，POST 时带回 X-OCR-Token。
+# 没有它，用户浏览任意网页时，那个网页都能向 http://127.0.0.1:端口 发请求改动项目数据。
+AUTH_TOKEN = secrets.token_urlsafe(24)
+
+
+def text_digest(text: str) -> str:
+    """正文内容摘要：用来判断 texts/*.txt 是否真的变了，避免每次保存重写全部文件。"""
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """同目录临时文件 + os.replace：写到一半断电也不会留下半截文件。"""
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
 
 
 def migrate_uploads() -> int:
@@ -183,6 +207,8 @@ DEFAULT_SETTINGS = {
     "refine": True,
     # 是否显示「识别原文」对照列
     "show_original": False,
+    # 疑似被模型润色的行怎么显示：collapse = 折叠成提示条（默认），mark = 正文里标出来
+    "polish_display": "collapse",
     # 词库检查：内置词典 + 用户/项目词库，分词出来的未收录词在正文里标出来
     "lexicon": {"enabled": True},
     # 输入补全：打出几个字就弹候选词（像 IDE 的自动提示）
@@ -608,6 +634,8 @@ class AppState:
         self.engine: OcrEngine | None = None
         self.worker: threading.Thread | None = None
         self.logs: list[dict] = []
+        self.save_error = ""       # 最近一次写盘失败的原因；恢复成功后清空
+        self.warnings: list[str] = []  # 打开项目时发现的问题（缺正文文件等），前端提示一次
         self.settings = load_settings()
         self.thumb_cache: dict[str, bytes] = {}
         # 项目：一个项目 = projects/<slug>/project.json + texts/<pageId>.txt
@@ -615,6 +643,8 @@ class AppState:
         self.project_slug: str | None = None
         self.project_saved_at = 0.0
         self.project_pending = False
+        # 文件名（pageId / draftId）→ 上次成功写入磁盘的内容摘要；只重写变化的文本
+        self._written_texts: dict[str, str] = {}
         self.missing: set[str] = set()
         # path -> box 是否过时（识别图尺寸变了）；懒计算后缓存，避免每轮快照都开图片
         self.stale_cache: dict[str, bool] = {}
@@ -891,12 +921,14 @@ class AppState:
         self.save_project(force=True)
         return True
 
-    def delete_draft(self, draft_id: str) -> bool:
+    def delete_draft(self, draft_id: str) -> tuple[bool, str]:
         with self.lock:
             draft = next((d for d in self.drafts if d["id"] == draft_id), None)
             if draft is None:
-                return False
+                return False, "稿不存在"
             chap = self._chapter(draft["chapterId"])
+            if chap is not None and len(self._drafts_of(chap["id"])) <= 1:
+                return False, "这是这一章唯一的稿，不能删；要清空请删整章，或先新建一稿再删"
             self.drafts = [d for d in self.drafts if d["id"] != draft_id]
             self.draft_text.pop(draft_id, None)
             if chap is not None:
@@ -911,7 +943,7 @@ class AppState:
         if slug:
             (PROJECTS_DIR / slug / "texts" / f"{draft_id}.txt").unlink(missing_ok=True)
         self.save_project(force=True)
-        return True
+        return True, ""
 
     def draft_payload(self, draft_id: str) -> dict | None:
         with self.lock:
@@ -1181,12 +1213,12 @@ class AppState:
     def delete_volume(self, vid: str) -> tuple[bool, str]:
         with self.lock:
             chaps = [c["id"] for c in self.chapters if c.get("vol") == vid]
+            if chaps:
+                # 卷里还有章就拒绝：直接删卷会把章一起删掉，章里的稿变孤儿（正文还在，但章结构没了）
+                return False, f"这一卷里还有 {len(chaps)} 章，先把章删掉或移走"
             if any(self.groups.get(p, ("", ""))[0] == vid for p in self.order):
                 return False, "这一卷里还有页面，先移走或删掉"
             self.volumes = [v for v in self.volumes if v["id"] != vid]
-            self.chapters = [c for c in self.chapters if c["id"] not in chaps]
-            if not self.volumes:
-                self.volumes, self.chapters = [], []
             self.bump()
         self.save_project(force=True)
         return True, ""
@@ -1392,22 +1424,28 @@ class AppState:
                     src["pageIds"] = list(dict.fromkeys(list(src.get("pageIds") or []) + [page_id(p) for p in paths]))
                     draft["source"] = src
                 self.bump()
-                made.append(self.draft_entry(draft))
+                entry = self.draft_entry(draft)
+                # 追加不是新建：不能进「撤销」名单，否则撤销会把用户原有的整篇稿删掉
+                entry["appended"] = True
+                made.append(entry)
             elif mode == "merge":
                 text = "\n\n".join((self.page_text(p) or "").strip() for p in paths)
                 entry = self.new_draft(
                     chap,
                     (title or "").strip() or f"{target['title']}稿",
                     text,
-                    {"batchId": self.batches[0]["id"] if self.batches else "", "pageIds": [page_id(p) for p in paths]},
+                    {"batchId": self.batches[0]["id"] if self.batches else "", "pageIds": [page_id(p) for p in paths],
+                     "importHash": hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]},
                 )
                 if entry:
                     made.append(entry)
             else:
                 for path in paths:
                     name = (self.name_of(path) or "稿").rsplit(".", 1)[0]
-                    entry = self.new_draft(chap, name, (self.page_text(path) or "").strip(),
-                                           {"batchId": self.batches[0]["id"] if self.batches else "", "pageIds": [page_id(path)]})
+                    text_one = (self.page_text(path) or "").strip()
+                    entry = self.new_draft(chap, name, text_one,
+                                           {"batchId": self.batches[0]["id"] if self.batches else "", "pageIds": [page_id(path)],
+                                            "importHash": hashlib.sha1(text_one.encode("utf-8")).hexdigest()[:12]})
                     if entry:
                         made.append(entry)
             for path in paths:
@@ -1422,16 +1460,33 @@ class AppState:
         return True, "", made
 
     def undo_import(self, page_ids: list[str], draft_ids: list[str]) -> tuple[bool, str]:
-        """撤销一次「归入章节」：删掉刚建的稿，把手稿页退回未归稿。"""
+        """撤销一次「归入章节」：删掉刚建的稿，把手稿页退回未归稿。
+
+        安全阀：只删「归稿生成且之后没被改过」的稿。已设为定稿的、归稿后又被用户改过字的
+        （importHash 对不上）、或来源页对不上的旧稿，一律跳过，避免撤销误删用户自己的文字。
+        """
         with self.lock:
             dropped = 0
+            skipped = 0
             for did in draft_ids or []:
                 d = next((x for x in self.drafts if x["id"] == did), None)
                 if d is None:
                     continue
+                if d.get("status") == "final":
+                    skipped += 1
+                    continue
+                src = d.get("source") or {}
+                text_now = self.draft_text.get(did, "")
+                hash_saved = str(src.get("importHash") or "")
+                if not hash_saved:
+                    skipped += 1  # 没有归稿指纹（老稿/追加过的稿）——不能证明是这次新建的，保留
+                    continue
+                if hashlib.sha1(text_now.encode("utf-8")).hexdigest()[:12] != hash_saved:
+                    skipped += 1  # 归稿后用户改过字——不能删
+                    continue
                 self.draft_text.pop(did, None)
                 self.drafts = [x for x in self.drafts if x["id"] != did]
-                chap = next((c for c in self.chapters if c["id"] == d.get("chapterId")), None)
+                chap = next((c for c in self.chapters if c.get("id") == d.get("chapterId")), None)
                 if chap:
                     chap["draftIds"] = [x for x in chap.get("draftIds", []) if x != did]
                     if chap.get("currentDraftId") == did:
@@ -1452,7 +1507,8 @@ class AppState:
             if dropped or freed:
                 self.bump()
                 self.save_project(force=True)
-        return True, f"已撤销（删除 {dropped} 篇稿，{freed} 页退回手稿）"
+        tail = f"，{skipped} 篇已改动或来源不明的稿保留了" if skipped else ""
+        return True, f"已撤销（删除 {dropped} 篇稿，{freed} 页退回手稿{tail}）"
 
     def rename_page(self, pid: str, name: str) -> bool:
         name = (name or "").strip()
@@ -1766,6 +1822,11 @@ class AppState:
         return restored
 
     def clear(self) -> None:
+        """清空手稿列表（只动手稿域：图片页 / 识别结果 / 批次）。
+
+        两域分离：正文域（卷章结构、稿子、稿文本）和资料域（asset_meta）不归这里管，
+        「清空列表」不能把用户写好的稿子顺带删掉（曾发生：清空后整章稿子凭空消失）。
+        """
         if self.running:
             return
         with self.lock:
@@ -1778,14 +1839,8 @@ class AppState:
             self.acked.clear()
             self.groups.clear()
             self.sources.clear()
-            self.asset_meta = {}
-            self.volumes = []
-            self.chapters = []
-            self.drafts = []
-            self.draft_text = {}
             self.batches = []
             self.transferred = {}
-            self.current_draft = None
             self.current = None
             self.total = self.done = 0
             self.bump()
@@ -1983,16 +2038,47 @@ class AppState:
             self.project_pending = False
             texts = {entry["id"]: self.page_text(entry["path"]) for entry in entries}
             draft_texts = dict(self.draft_text)
+            current_ids = set(texts) | set(draft_texts)
+            # 已删除的页/稿不再跟踪；它们的文件由各自的删除操作处理
+            self._written_texts = {
+                k: v for k, v in self._written_texts.items() if k in current_ids
+            }
+            baseline = dict(self._written_texts)
+        errs: list[str] = []
         try:
             write_project(slug, data)
+        except Exception as exc:
+            traceback.print_exc()
+            errs.append(f"project.json 写入失败（{exc}）")
+        try:
             folder = PROJECTS_DIR / slug / "texts"
             folder.mkdir(parents=True, exist_ok=True)
-            for pid, text in texts.items():
-                (folder / f"{pid}.txt").write_text(text, encoding="utf-8")
-            for did, text in draft_texts.items():
-                (folder / f"{did}.txt").write_text(text, encoding="utf-8")
-        except Exception:
+            written: dict[str, str] = {}
+            for kind, mapping in (("手稿页文本", texts), ("稿文本", draft_texts)):
+                for ident, text in mapping.items():
+                    digest = text_digest(text)
+                    if baseline.get(ident) == digest:
+                        continue
+                    try:
+                        atomic_write_text(folder / f"{ident}.txt", text)
+                        written[ident] = digest
+                    except Exception as exc:
+                        traceback.print_exc()
+                        errs.append(f"{kind} {ident}.txt 写入失败（{exc}）")
+            if written:
+                with self.lock:
+                    self._written_texts.update(written)
+        except Exception as exc:
             traceback.print_exc()
+            errs.append(f"texts 目录写入失败（{exc}）")
+        if errs:
+            summary = "；".join(errs[:3]) + ("…" if len(errs) > 3 else "")
+            if summary != self.save_error:
+                self.log("error", f"保存失败：{summary}")
+            self.save_error = summary
+        elif self.save_error:
+            self.save_error = ""
+            self.log("info", "保存恢复正常")
 
     def flush_project(self) -> None:
         """识别/编辑过程中节流落盘，由 snapshot 定期触发。"""
@@ -2017,6 +2103,7 @@ class AppState:
             self.chapters = []
             self.drafts = []
             self.draft_text = {}
+            self._written_texts = {}
             self.batches = []
             self.transferred = {}
             self.current_draft = None
@@ -2090,6 +2177,9 @@ class AppState:
             if self.running:
                 return False, "正在识别，先停止识别再切换项目"
             texts_dir = PROJECTS_DIR / slug / "texts"
+            disk_texts: dict[str, str] = {}
+            self.warnings = []
+            self._written_texts = {}
             self.order.clear()
             self.pages.clear()
             self.status.clear()
@@ -2115,8 +2205,17 @@ class AppState:
                 did = str(draft["id"])
                 try:
                     text = (texts_dir / f"{did}.txt").read_text(encoding="utf-8")
-                except OSError:
+                except Exception:
                     text = str(draft.pop("_text", "") or "")
+                    msg = (
+                        f"稿「{draft.get('title') or did}」的正文文件 texts/{did}.txt "
+                        "缺失或读不出，已按空稿打开（请检查备份；别急着在空稿上编辑，以免覆盖）"
+                    )
+                    if msg not in self.warnings:
+                        self.warnings.append(msg)
+                        self.log("error", msg)
+                else:
+                    disk_texts[did] = text
                 draft.pop("_text", None)
                 self.drafts.append(draft)
                 self.draft_text[did] = text
@@ -2132,7 +2231,8 @@ class AppState:
                 try:
                     if text_file.exists():
                         content = text_file.read_text(encoding="utf-8")
-                except OSError:
+                        disk_texts[pid] = content
+                except Exception:
                     content = ""
                 if not content:
                     content = str(item.get("text") or "")
@@ -2189,6 +2289,7 @@ class AppState:
             self.canon.set_project(PROJECTS_DIR / slug)
             self.project_saved_at = time.time()
             self.project_pending = False
+            self._written_texts = {k: text_digest(v) for k, v in disk_texts.items()}
             self.bump()
         self.log("info", f"打开项目：{data.get('name') or slug}（{len(self.order)} 页）")
         self.touch_recent_project(slug)
@@ -2730,7 +2831,12 @@ class AppState:
             "img_w": int(page.size[0]) if page.size else 0,
             "img_h": int(page.size[1]) if page.size else 0,
             "prep": page.prep,
-            "boxes_stale": self._boxes_stale(path) if kind == "image" else False,
+            # 框不可用时给一句人话原因（VLM 对齐不可信 / 原图尺寸变了），前端直接显示
+            "boxes_stale": (self._boxes_stale(path) and "原图尺寸与识别时不一致，框可能对不上，建议重新识别这一页")
+            or page.align_note
+            or False,
+            "align_score": round(page.align_score, 3),
+            "polish_lines": list(page.polish_lines),
             "missing": kind == "image" and (path in self.missing or not os.path.exists(path)),
             "error": page.error,
             "lines": [
@@ -2948,7 +3054,8 @@ class AppState:
             texts = [self.page_text(path) for path in self.order]
             # 稿子也是本书的一部分：只统计图片手稿，会让稿子里的人名反复被标
             texts.extend(self.draft_text.get(d["id"], "") for d in self.drafts)
-        fingerprint = tuple(len(text) for text in texts)
+        # 光比长度不够：同长度改字（最常见的错字修正）会让自动词表/疑似专名计数停在旧值
+        fingerprint = tuple((len(text), hash(text)) for text in texts)
         cached = self._lex_auto
         if cached.get("fp") == fingerprint:
             return cached["words"]
@@ -3255,6 +3362,8 @@ class AppState:
                 "lexicon": self.lexicon_brief(),
                 "pages": [self.page_row(p) for p in self.order],
                 "logs": self.logs[-80:],
+                "save_error": self.save_error,
+                "warnings": list(self.warnings),
             }
 
     def search(self, query: str, limit: int = 200) -> list[dict]:
@@ -3362,108 +3471,49 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return {}
 
+    # ---- 访问控制（只允许本机同源页面；POST 还必须带页面里的令牌）
+    @staticmethod
+    def _is_loopback(host: str | None) -> bool:
+        if not host:
+            return False
+        name = host.strip().lower()
+        if name.startswith("["):
+            name = name[1:].split("]", 1)[0]
+        elif ":" in name:
+            name = name.rsplit(":", 1)[0]
+        return name in ("127.0.0.1", "localhost", "::1")
+
+    def _host_ok(self) -> bool:
+        return self._is_loopback(self.headers.get("Host"))
+
+    def _origin_ok(self) -> bool:
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            return True  # 非浏览器客户端 / sendBeacon 可能不带 Origin
+        try:
+            parts = urllib.parse.urlsplit(origin)
+        except ValueError:
+            return False
+        return parts.scheme in ("http", "https") and self._is_loopback(parts.hostname)
+
+    def _token_ok(self) -> bool:
+        supplied = self.headers.get("X-OCR-Token") or self.query().get("token") or ""
+        return bool(supplied) and hmac.compare_digest(supplied, AUTH_TOKEN)
+
     # ---- GET
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(parsed.path)
+        if not self._host_ok() or not self._origin_ok():
+            return self.error("仅允许本机页面访问", 403)
         if path in ("/", "/index.html"):
             return self.serve_static("index.html")
         if path.startswith("/web/"):
             return self.serve_static(path[len("/web/"):])
         if path in ("/window/image", "/window/image/"):
             return self.serve_static("image.html")
-        if path == "/api/state":
-            return self.send_json(self.state.snapshot(int(self.query().get("rev") or 0)))
-        if path == "/api/page":
-            payload = self.state.page_payload(self.query().get("id", ""))
-            return self.send_json(payload) if payload else self.error("页面不存在", 404)
-        if path == "/api/image":
-            raw = (self.query().get("raw") or "") in ("1", "true")
-            return self.send_image(self.query().get("id", ""), thumb=False, raw=raw)
-        if path == "/api/thumb":
-            try:
-                size = max(48, min(320, int(self.query().get("size") or 96)))
-            except ValueError:
-                size = 96
-            raw = (self.query().get("raw") or "") in ("1", "true")
-            return self.send_image(self.query().get("id", ""), thumb=True, size=size, raw=raw)
-        if path == "/api/search":
-            return self.send_json(
-                {"items": self.state.search(self.query().get("q", ""), 200)}
-            )
-        if path == "/api/settings":
-            return self.send_json(self.state.settings)
-        if path == "/api/rules/presets":
-            return self.send_json({"ok": True, "presets": RULE_PRESETS})
-        if path == "/api/lexicon":
-            return self.send_json(self.state.lexicon_info())
-        if path == "/api/canon":
-            return self.send_json(self.state.canon_info())
-        if path == "/api/canon/page":
-            return self.send_json(self.state.canon_page(self.query().get("id", "")))
-        if path == "/api/lexicon/lists":
-            return self.send_json(self.state.lexicon_lists())
-        if path == "/api/lexicon/export":
-            scope = (self.query().get("scope") or ["user"])[0]
-            body = self.state.lexicon_export(scope).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.send_header("Content-Disposition", f'attachment; filename="lexicon-{scope}.txt"')
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
+        if dispatch(self, "GET", path):
             return
-        if path == "/api/lexicon/page":
-            payload = self.state.lexicon_page(self.query().get("id", ""))
-            return self.send_json(payload) if payload else self.error("页面不存在", 404)
-        if path == "/api/lexicon/complete":
-            query = self.query()
-            tail = query.get("tail") or query.get("prefix", "")
-            return self.send_json(
-                self.state.lexicon_complete(
-                    tail,
-                    str(query.get("manual", "")) in ("1", "true", "yes"),
-                )
-            )
-        if path == "/api/draft":
-            payload = self.state.draft_payload(self.query().get("id", ""))
-            return self.send_json(payload) if payload else self.error("稿不存在", 404)
-        if path == "/api/batches":
-            return self.send_json({"items": self.state.batch_list()})
-        if path == "/api/migrate/scan":
-            self.send_json({"ok": True, "items": scan_legacy_projects()})
-            return
-        if path == "/api/outline":
-            return self.send_json({"ok": True, "outline": self.state.outline_get()})
-        if path == "/api/projects":
-            return self.send_json(
-                {
-                    "items": list_projects(),
-                    "current": self.state.project_info(),
-                    "structure": self.state.structure(),
-                    "assets": self.state.list_assets(),
-                }
-            )
-        if path == "/api/assets":
-            return self.send_json({"items": self.state.list_assets()})
-        if path == "/api/asset":
-            target = self.state.asset_path(self.query().get("name", ""))
-            if target is None:
-                return self.error("资料不存在", 404)
-            try:
-                data = target.read_bytes()
-            except OSError:
-                return self.error("读取失败", 404)
-            mime = IMAGE_MIME.get(target.suffix.lower(), "application/octet-stream")
-            return self.send_bytes(data, mime, "max-age=3600")
-        if path == "/api/merge":
-            query = self.query()
-            sep = query.get("sep") or (self.state.project or {}).get("merge", {}).get("sep", "blank")
-            marks = (query.get("marks") or "0") not in ("0", "false", "")
-            return self.send_json(self.state.merge_text(sep, marks))
-        if path == "/api/logs":
-            return self.send_json({"logs": self.state.logs[-200:]})
         return self.error("未知路径", 404)
 
     # ---- POST
@@ -3473,557 +3523,13 @@ class Handler(BaseHTTPRequestHandler):
         # 先把请求体读干净：否则 keep-alive 下残留字节会污染下一个请求
         self._body_cache = None
         self._read_body()
+        if not self._host_ok() or not self._origin_ok():
+            return self.error("仅允许本机页面访问", 403)
+        if not self._token_ok():
+            return self.error("缺少或错误的访问令牌", 403)
         try:
-            if path == "/api/add":
-                data = self.body_json()
-                raw = [str(p) for p in (data.get("paths") or []) if str(p).strip()]
-                added, skipped = self.state.add(raw)
-                return self.send_json({"added": added, "skipped": skipped})
-            if path == "/api/upload":
-                return self.handle_upload()
-            if path == "/api/remove":
-                return self.send_json({"removed": self.state.remove(self.body_json().get("ids") or [])})
-            if path == "/api/clear":
-                self.state.clear()
-                return self.send_json({"ok": True})
-            if path == "/api/lexicon/toggle":
-                data = self.body_json()
-                return self.send_json(self.state.lexicon_set_enabled(bool(data.get("enabled"))))
-            if path == "/api/lexicon/add":
-                data = self.body_json()
-                words = [str(w) for w in (data.get("words") or []) if str(w).strip()]
-                return self.send_json(self.state.lexicon_add(words, str(data.get("scope") or "project")))
-            if path == "/api/lexicon/ignore":
-                data = self.body_json()
-                words = [str(w) for w in (data.get("words") or []) if str(w).strip()]
-                return self.send_json(self.state.lexicon_ignore(words))
-            if path == "/api/lexicon/remove":
-                data = self.body_json()
-                return self.send_json(
-                    self.state.lexicon_remove(str(data.get("word") or ""), str(data.get("scope") or "project"))
-                )
-            if path == "/api/lexicon/import":
-                data = self.body_json()
-                return self.send_json(
-                    self.state.lexicon_import(str(data.get("path") or ""), str(data.get("scope") or "user"))
-                )
-            if path == "/api/lexicon/merge":
-                data = self.body_json()
-                words = data.get("words")
-                picked = [str(w) for w in words if str(w).strip()] if isinstance(words, list) else None
-                return self.send_json(
-                    self.state.lexicon_merge(
-                        str(data.get("from") or "project"),
-                        str(data.get("to") or "user"),
-                        picked,
-                    )
-                )
-            if path == "/api/lexicon/unignore":
-                data = self.body_json()
-                words = [str(w) for w in (data.get("words") or []) if str(w).strip()]
-                return self.send_json(self.state.lexicon_unignore(words))
-            if path == "/api/canon/save":
-                data = self.body_json()
-                return self.send_json(
-                    self.state.canon_save(str(data.get("kind", "")), str(data.get("content", "")))
-                )
-            if path == "/api/complete/toggle":
-                data = self.body_json()
-                return self.send_json(self.state.complete_set_enabled(bool(data.get("enabled"))))
-            if path == "/api/targets/toggle":
-                data = self.body_json()
-                return self.send_json(self.state.targets_set_enabled(bool(data.get("enabled"))))
-            if path == "/api/start":
-                payload = self.body_json()
-                tier = str(payload.get("tier") or self.state.tier)
-                ids = [str(i) for i in (payload.get("ids") or [])]
-                keep_text = bool(payload.get("keep_text"))
-                overwrite = bool(payload.get("overwrite"))
-                ok, message = self.state.start(
-                    tier, ids or None, keep_text=keep_text, overwrite=overwrite
-                )
-                return self.send_json({"ok": ok, "message": message}) if ok else self.error(message, 400)
-            if path == "/api/stop":
-                self.state.stop()
-                return self.send_json({"ok": True})
-            if path == "/api/page/save":
-                data = self.body_json()
-                pid = str(data.get("id") or "")
-                raw_path = self.state.has(pid)
-                if not raw_path:
-                    return self.error("页面不存在", 404)
-                text = str(data.get("text") if data.get("text") is not None else "")
-                with self.state.lock:
-                    self.state.edited[raw_path] = text
-                    # 行数变了的话，超出的「已核对」行号就没意义了
-                    bucket = self.state.acked.get(raw_path)
-                    if bucket:
-                        bucket &= set(range(1, len(text.split("\n")) + 1))
-                        if not bucket:
-                            self.state.acked.pop(raw_path, None)
-                    self.state.bump()
-                # 项目内自动保存：编辑内容立刻落盘到 texts/<id>.txt
-                if self.state.project_slug:
-                    try:
-                        folder = PROJECTS_DIR / self.state.project_slug / "texts"
-                        folder.mkdir(parents=True, exist_ok=True)
-                        (folder / f"{pid}.txt").write_text(text, encoding="utf-8")
-                    except OSError:
-                        traceback.print_exc()
-                    self.state.save_project(force=True)
-                return self.send_json({"ok": True})
-            if path == "/api/format/plan":
-                data = self.body_json()
-                pid = str(data.get("page") or data.get("id") or "")
-                raw_path = self.state.has(pid)
-                if not raw_path:
-                    return self.error("页面不存在", 404)
-                keys = data.get("rules")
-                keys = [str(k) for k in keys] if isinstance(keys, list) else None
-                with self.state.lock:
-                    text = self.state.page_text(raw_path)
-                result = format_scan(text, keys)
-                return self.send_json(
-                    {
-                        "ok": True,
-                        "rules": [
-                            {"key": rule.key, "label": rule.label, "desc": rule.desc}
-                            for rule in FORMAT_RULES
-                        ],
-                        "hits": result["hits"][:80],
-                        "stats": result["stats"],
-                    }
-                )
-            if path == "/api/format/apply":
-                data = self.body_json()
-                pid = str(data.get("page") or data.get("id") or "")
-                raw_path = self.state.has(pid)
-                if not raw_path:
-                    return self.error("页面不存在", 404)
-                keys = data.get("rules")
-                keys = [str(k) for k in keys] if isinstance(keys, list) else None
-                with self.state.lock:
-                    text = self.state.page_text(raw_path)
-                result = format_apply(text, keys)
-                if not result["changed"]:
-                    return self.send_json({"ok": True, "changed": 0})
-                with self.state.lock:
-                    self.state.edited[raw_path] = result["text"]
-                    bucket = self.state.acked.get(raw_path)
-                    if bucket:
-                        bucket &= set(range(1, len(result["text"].split("\n")) + 1))
-                        if not bucket:
-                            self.state.acked.pop(raw_path, None)
-                    self.state.bump()
-                if self.state.project_slug:
-                    try:
-                        folder = PROJECTS_DIR / self.state.project_slug / "texts"
-                        folder.mkdir(parents=True, exist_ok=True)
-                        (folder / f"{pid}.txt").write_text(result["text"], encoding="utf-8")
-                    except OSError:
-                        traceback.print_exc()
-                    self.state.save_project(force=True)
-                return self.send_json(
-                    {
-                        "ok": True,
-                        "changed": result["changed"],
-                        "stats": result["stats"],
-                        "text": result["text"],
-                    }
-                )
-            if path == "/api/line/ack":
-                data = self.body_json()
-                pid = str(data.get("id") or "")
-                lines = data.get("lines")
-                if lines is None:
-                    lines = [data.get("line")] if data.get("line") is not None else []
-                acked = bool(data.get("acked", True))
-                result = self.state.set_acked(pid, [int(n) for n in lines], acked)
-                if result is None:
-                    return self.error("页面不存在", 404)
-                return self.send_json(result)
-            if path == "/api/retry":
-                data = self.body_json() if self.headers.get("Content-Length") else {}
-                ids = [str(i) for i in (data.get("ids") or [])]
-                keep_text = bool(data.get("keep_text"))
-                overwrite = bool(data.get("overwrite"))
-                ok, message = self.state.retry(
-                    ids or None, keep_text=keep_text, overwrite=overwrite
-                )
-                return self.send_json({"ok": ok, "message": message, "total": self.state.total}) if ok else self.error(message, 400)
-            if path == "/api/restore":
-                restored = self.state.restore_removed()
-                return self.send_json({"ok": True, "restored": restored})
-            if path == "/api/project/adopt":
-                name = str(self.body_json().get("name") or "")
-                return self.send_json({"ok": True, "project": self.state.adopt_project(name)})
-            if path == "/api/open-path":
-                target = Path(str(self.body_json().get("path") or ""))
-                if not target.exists():
-                    return self.error("路径不存在", 404)
-                try:
-                    os.startfile(str(target if target.is_dir() else target.parent))  # type: ignore[attr-defined]
-                except Exception:
-                    traceback.print_exc()
-                    return self.error("无法打开文件夹", 500)
-                return self.send_json({"ok": True})
-            if path == "/api/export":
-                return self.handle_export()
-            if path == "/api/relink":
-                data = self.body_json()
-                new_path = str(data.get("path") or "")
-                ok, message = self.state.relink(str(data.get("id") or ""), new_path)
-                if not ok:
-                    return self.error(message, 400)
-                # 换成真实图片后页 id 会变（id 由路径算），前端要换标签
-                return self.send_json({"ok": True, "message": message, "id": page_id(new_path)})
-            if path == "/api/page/new":
-                data = self.body_json()
-                kind = str(data.get("kind") or "text")
-                chap = str(data.get("chap") or "")
-                if kind == "blank":
-                    row = self.state.new_blank_page(str(data.get("title") or ""), chap)
-                else:
-                    row = self.state.new_text_page(
-                        str(data.get("title") or ""), str(data.get("text") or ""), chap
-                    )
-                if row is None:
-                    return self.error("请先创建卷和章，草稿要挂在章下面", 400)
-                return self.send_json({"ok": True, "page": row})
-            if path == "/api/page/import":
-                data = self.body_json()
-                ok, message, row = self.state.import_text_file(
-                    str(data.get("path") or ""), str(data.get("chap") or "")
-                )
-                return self.send_json({"ok": True, "draft": row}) if ok else self.error(message, 400)
-            if path == "/api/page/rename":
-                data = self.body_json()
-                ok = self.state.rename_page(str(data.get("id") or ""), str(data.get("name") or ""))
-                return self.send_json({"ok": True}) if ok else self.error("改名失败", 400)
-            if path == "/api/pages/outline":
-                data = self.body_json()
-                titles = [str(t).strip() for t in (data.get("titles") or []) if str(t).strip()]
-                chap = str(data.get("chap") or "")
-                src = str(data.get("path") or "")
-                if src and not titles:
-                    ok, message, lines = self.state.read_outline(src)
-                    if not ok:
-                        return self.error(message, 400)
-                    if data.get("preview"):
-                        return self.send_json({"ok": True, "titles": lines, "mode": "preview"})
-                    titles = lines
-                if not titles:
-                    return self.error("这个文件里没有可用的标题行", 400)
-                rows = self.state.create_text_pages(titles, chap)
-                return self.send_json({"ok": True, "created": len(rows), "pages": rows, "mode": "titles"})
-            if path == "/api/pages/move":
-                data = self.body_json()
-                ids = [str(i) for i in (data.get("ids") or [])]
-                moved = self.state.move_pages(ids, str(data.get("chap") or ""))
-                return self.send_json({"ok": True, "moved": moved})
-            if path == "/api/volume/new":
-                vol = self.state.add_volume(str(self.body_json().get("title") or ""))
-                return self.send_json({"ok": True, "volume": vol})
-            if path == "/api/volume/rename":
-                data = self.body_json()
-                ok = self.state.rename_volume(str(data.get("id") or ""), str(data.get("title") or ""))
-                return self.send_json({"ok": True}) if ok else self.error("改名失败", 400)
-            if path == "/api/volume/delete":
-                ok, message = self.state.delete_volume(str(self.body_json().get("id") or ""))
-                return self.send_json({"ok": True}) if ok else self.error(message, 400)
-            if path == "/api/chapter/new":
-                data = self.body_json()
-                chap = self.state.add_chapter(
-                    str(data.get("vol") or ""), str(data.get("title") or "")
-                )
-                return self.send_json({"ok": True, "chapter": chap}) if chap else self.error("卷不存在", 400)
-            if path == "/api/chapter/rename":
-                data = self.body_json()
-                ok = self.state.rename_chapter(str(data.get("id") or ""), str(data.get("title") or ""))
-                return self.send_json({"ok": True}) if ok else self.error("改名失败", 400)
-            if path == "/api/chapter/delete":
-                data = self.body_json()
-                ok, message = self.state.delete_chapter(
-                    str(data.get("id") or ""), force=bool(data.get("force"))
-                )
-                return self.send_json({"ok": True}) if ok else self.error(message, 400)
-            if path == "/api/export/build":
-                data = self.body_json()
-                result = self.state.export_build(
-                    scope=str(data.get("scope") or "all"),
-                    ids=[str(i) for i in (data.get("ids") or [])],
-                    sep=str(data.get("sep") or "blank"),
-                    marks=bool(data.get("marks")),
-                    target_dir=str(data.get("dir") or "") or None,
-                    merge=bool(data.get("merge")),
-                    filename=str(data.get("name") or ""),
-                )
-                if not result.get("ok"):
-                    return self.error(result.get("error") or "导出失败", 400)
-                return self.send_json(result)
-            if path == "/api/draft/undo":
-                data = self.body_json()
-                ok, message = self.state.undo_import(
-                    [str(i) for i in (data.get("pageIds") or [])],
-                    [str(i) for i in (data.get("draftIds") or [])],
-                )
-                if not ok:
-                    return self.error(message, 400)
-                return self.send_json({"ok": True, "message": message})
-            if path == "/api/draft/import":
-                data = self.body_json()
-                ok, message, rows = self.state.import_to_drafts(
-                    [str(i) for i in (data.get("ids") or [])],
-                    str(data.get("chap") or ""),
-                    mode=str(data.get("mode") or "each"),
-                    draft_id=str(data.get("draft") or ""),
-                    title=str(data.get("title") or ""),
-                    keep_image=bool(data.get("keep_image", True)),
-                )
-                if not ok:
-                    return self.error(message, 400)
-                return self.send_json({"ok": True, "drafts": rows})
-            if path == "/api/draft/new":
-                data = self.body_json()
-                entry = self.state.new_draft(
-                    str(data.get("chap") or ""),
-                    str(data.get("title") or ""),
-                    str(data.get("text") or ""),
-                )
-                if entry is None:
-                    return self.error("章不存在", 400)
-                return self.send_json({"ok": True, "draft": entry})
-            if path == "/api/draft/save":
-                data = self.body_json()
-                ok = self.state.save_draft(str(data.get("id") or ""), str(data.get("text") or ""))
-                return self.send_json({"ok": True}) if ok else self.error("稿不存在", 404)
-            if path == "/api/draft/duplicate":
-                entry = self.state.duplicate_draft(str(self.body_json().get("id") or ""))
-                return self.send_json({"ok": True, "draft": entry}) if entry else self.error("稿不存在", 404)
-            if path == "/api/draft/current":
-                ok = self.state.set_current_draft(str(self.body_json().get("id") or ""))
-                return self.send_json({"ok": True}) if ok else self.error("设置失败", 400)
-            if path == "/api/draft/final":
-                ok = self.state.set_final_draft(str(self.body_json().get("id") or ""))
-                return self.send_json({"ok": True}) if ok else self.error("设置失败", 400)
-            if path == "/api/draft/rename":
-                data = self.body_json()
-                ok = self.state.rename_draft(str(data.get("id") or ""), str(data.get("title") or ""))
-                return self.send_json({"ok": True}) if ok else self.error("改名失败", 400)
-            if path == "/api/draft/delete":
-                ok = self.state.delete_draft(str(self.body_json().get("id") or ""))
-                return self.send_json({"ok": True}) if ok else self.error("删除失败", 400)
-            if path == "/api/outline/add":
-                data = self.body_json()
-                idx = data.get("index")
-                tree = self.state.outline_add(
-                    str(data.get("parent") or ""),
-                    -1 if idx is None else int(idx),
-                    str(data.get("title") or ""),
-                )
-                return self.send_json({"ok": True, "outline": tree})
-            if path == "/api/outline/rename":
-                data = self.body_json()
-                tree = self.state.outline_rename(str(data.get("id") or ""), str(data.get("title") or ""))
-                return self.send_json({"ok": True, "outline": tree})
-            if path == "/api/outline/delete":
-                tree = self.state.outline_delete(str(self.body_json().get("id") or ""))
-                return self.send_json({"ok": True, "outline": tree})
-            if path == "/api/outline/move":
-                data = self.body_json()
-                idx = data.get("index")
-                tree = self.state.outline_move(
-                    str(data.get("id") or ""),
-                    str(data.get("parent") or ""),
-                    -1 if idx is None else int(idx),
-                )
-                return self.send_json({"ok": True, "outline": tree})
-            if path == "/api/outline/collapse":
-                data = self.body_json()
-                tree = self.state.outline_collapse(
-                    str(data.get("id") or ""), bool(data.get("collapsed"))
-                )
-                return self.send_json({"ok": True, "outline": tree})
-            if path == "/api/outline/block":
-                data = self.body_json()
-                tree = self.state.outline_block(str(data.get("id") or ""), str(data.get("text") or ""))
-                return self.send_json({"ok": True, "outline": tree})
-            if path == "/api/migrate/run":
-                payload = self.body_json()
-                wanted = [str(x) for x in (payload.get("slugs") or [])]
-                if not wanted:
-                    self.error("没有选中项目", 400)
-                    return
-                current = self.state.project_slug
-                results = []
-                for slug in wanted:
-                    if slug == current:
-                        results.append({"slug": slug, "ok": False, "log": ["项目正在打开，请先关闭再迁移"]})
-                        continue
-                    folder = PROJECTS_DIR / slug
-                    if not (folder / "project.json").exists():
-                        results.append({"slug": slug, "ok": False, "log": ["项目不存在"]})
-                        continue
-                    try:
-                        log = model_v5.migrate_file(folder, apply=True)
-                        results.append({"slug": slug, "ok": True, "log": log})
-                    except Exception as exc:  # noqa: BLE001
-                        traceback.print_exc()
-                        results.append({"slug": slug, "ok": False, "log": [str(exc)]})
-                self.send_json({"ok": True, "results": results, "items": scan_legacy_projects()})
+            if dispatch(self, "POST", path):
                 return
-            if path == "/api/outline/bind":
-                data = self.body_json()
-                ok, msg, tree = self.state.outline_bind(
-                    str(data.get("node") or ""), str(data.get("chap") or "")
-                )
-                if not ok:
-                    return self.error(msg or "绑定失败", 400)
-                return self.send_json({"ok": True, "outline": tree})
-            if path == "/api/outline/unbind":
-                data = self.body_json()
-                tree = self.state.outline_unbind(str(data.get("node") or ""), str(data.get("chap") or ""))
-                return self.send_json({"ok": True, "outline": tree})
-            if path == "/api/outline/reset":
-                return self.send_json({"ok": True, "outline": self.state.outline_reset()})
-            if path == "/api/outline/attach":
-                data = self.body_json()
-                return self.send_json(
-                    {"ok": True, "outline": self.state.outline_attach(str(data.get("node") or ""), str(data.get("name") or ""))}
-                )
-            if path == "/api/outline/detach":
-                data = self.body_json()
-                return self.send_json({"ok": True, "outline": self.state.outline_detach(str(data.get("node") or ""))})
-            if path == "/api/outline/positions":
-                data = self.body_json()
-                return self.send_json({"ok": True, "outline": self.state.outline_set_positions(data.get("items") or [])})
-            if path == "/api/outline/layout-reset":
-                return self.send_json({"ok": True, "outline": self.state.outline_clear_positions()})
-            if path == "/api/asset/meta":
-                data = self.body_json()
-                name = str(data.get("name") or "")
-                chap = data.get("chap")
-                ok = self.state.set_asset_meta(
-                    name,
-                    role=str(data.get("role") or ""),
-                    chap=None if chap is None else str(chap),
-                )
-                if not ok:
-                    return self.error("设置失败：文件或章节不存在", 400)
-                return self.send_json({"ok": True, "items": self.state.list_assets()})
-            if path == "/api/assets/add":
-                paths = [str(p) for p in (self.body_json().get("paths") or []) if str(p).strip()]
-                added, skipped, names = self.state.add_assets(paths)
-                return self.send_json({"ok": True, "added": added, "skipped": skipped, "names": names, "items": self.state.list_assets()})
-            if path == "/api/asset/new":
-                data = self.body_json()
-                ok, message, name = self.state.new_asset(str(data.get("title") or ""), str(data.get("kind") or "note"))
-                if not ok:
-                    return self.error(message, 400)
-                return self.send_json({"ok": True, "name": name, "items": self.state.list_assets()})
-            if path == "/api/batch/rename":
-                data = self.body_json()
-                ok = self.state.rename_batch(str(data.get("id") or ""), str(data.get("title") or ""))
-                return self.send_json({"ok": True, "batches": self.state.batch_list()}) if ok else self.error("批次不存在或名字为空", 400)
-            if path == "/api/asset/rename":
-                data = self.body_json()
-                ok, message, name = self.state.rename_asset(
-                    str(data.get("name") or ""), str(data.get("new") or "")
-                )
-                if not ok:
-                    return self.error(message, 400)
-                return self.send_json({"ok": True, "name": name, "items": self.state.list_assets()})
-            if path == "/api/asset/delete":
-                ok, message = self.state.delete_asset(str(self.body_json().get("name") or ""))
-                if not ok:
-                    return self.error(message, 400)
-                return self.send_json({"ok": True, "items": self.state.list_assets()})
-            if path == "/api/assets/open":
-                target = self.state.asset_path(str(self.body_json().get("name") or ""))
-                if target is None:
-                    return self.error("资料不存在", 404)
-                try:
-                    os.startfile(str(target))
-                except OSError as exc:
-                    return self.error(f"打不开：{exc}")
-                return self.send_json({"ok": True})
-            if path == "/api/projects":
-                return self.send_json({"items": list_projects(), "current": self.state.project_info()})
-            if path == "/api/project/new":
-                data = self.body_json()
-                paths = [str(p) for p in (data.get("paths") or []) if str(p).strip()]
-                info = self.state.new_project(str(data.get("name") or ""), paths)
-                if info:
-                    self.state.save_project(force=True)
-                return self.send_json({"ok": True, "project": info})
-            if path == "/api/project/open":
-                ok, message = self.state.open_project(str(self.body_json().get("slug") or ""))
-                return self.send_json({"ok": True, "project": self.state.project_info()}) if ok else self.error(message, 400)
-            if path == "/api/project/close":
-                self.state.close_project()
-                return self.send_json({"ok": True})
-            if path == "/api/project/rename":
-                ok = self.state.rename_project(str(self.body_json().get("name") or ""))
-                return self.send_json({"ok": True, "project": self.state.project_info()}) if ok else self.error("改名失败")
-            if path == "/api/project/delete":
-                slug = str(self.body_json().get("slug") or "")
-                if not slug:
-                    return self.error("缺少 slug")
-                return self.send_json({"ok": self.state.delete_project(slug)})
-            if path == "/api/project/merge":
-                data = self.body_json()
-                self.state.set_merge(
-                    str(data.get("sep") or "blank"),
-                    bool(data.get("marks")),
-                )
-                return self.send_json({"ok": True, "project": self.state.project_info()})
-            if path == "/api/merge/export":
-                data = self.body_json()
-                try:
-                    target = self.state.export_merge(
-                        str(data.get("dir") or "") or None,
-                        str(data.get("name") or "") or None,
-                        str(data.get("sep") or "blank"),
-                        bool(data.get("marks")),
-                    )
-                except OSError as exc:
-                    return self.error(f"写入失败：{exc}")
-                return self.send_json({"ok": True, "path": target})
-            if path == "/api/reorder":
-                ids = [str(i) for i in (self.body_json().get("ids") or [])]
-                changed = self.state.reorder(ids)
-                return self.send_json({"ok": True, "changed": changed})
-            if path == "/api/rules":
-                payload = self.body_json()
-                with self.state.lock:
-                    self.state.settings["rules"] = _clean_rules(payload.get("rules"))
-                    save_settings(self.state.settings)
-                    rules = list(self.state.settings["rules"])
-                return self.send_json({"ok": True, "rules": rules})
-            if path == "/api/rules/apply":
-                pages, hits = self.state.apply_rules_all()
-                return self.send_json({"ok": True, "pages": pages, "hits": hits})
-            if path == "/api/preprocess/apply":
-                payload = self.body_json()
-                keep_text = payload.get("keep_text")
-                keep_text = True if keep_text is None else bool(keep_text)
-                ok, message = self.state.reapply_preprocess(payload.get("ids") or None, keep_text)
-                if not ok:
-                    return self.error(message, 400)
-                return self.send_json({"ok": True, "total": self.state.total})
-            if path == "/api/settings":
-                data = self.body_json()
-                with self.state.lock:
-                    for key, value in data.items():
-                        if key in DEFAULT_SETTINGS:
-                            self.state.settings[key] = value
-                    if self.state.settings.get("tier") in TIERS:
-                        self.state.tier = self.state.settings["tier"]
-                    # 预处理/规则一变，缩略图与"框是否过时"的缓存都必须失效
-                    self.state.thumb_cache.clear()
-                    self.state.stale_cache.clear()
-                    save_settings(self.state.settings)
-                return self.send_json({"ok": True, "settings": self.state.settings})
         except Exception:
             traceback.print_exc()
             return self.error("服务器内部错误", 500)
@@ -4039,6 +3545,14 @@ class Handler(BaseHTTPRequestHandler):
         if not target.is_file():
             return self.error("文件不存在", 404)
         data = target.read_bytes()
+        if rel == "index.html":
+            # 把防伪令牌嵌进页面，前端 POST 时带回来（见 client.js postJSON）
+            html = data.decode("utf-8")
+            marker = '<meta name="ocr-token"'
+            if marker not in html:
+                token_meta = f'\n    <meta name="ocr-token" content="{AUTH_TOKEN}">'
+                html = html.replace("</head>", token_meta + "\n  </head>", 1)
+                data = html.encode("utf-8")
         mime = MIME.get(target.suffix.lower(), "application/octet-stream")
         self.send_bytes(data, mime, cache="no-cache")
 
@@ -4169,6 +3683,44 @@ def scan_legacy_projects() -> list[dict]:
         )
     items.sort(key=lambda it: -it["mtime"])
     return items
+
+
+# ---------------------------------------------------------------- 路由表
+# 放在文件末尾导入：routes 模块会 `from server import *` 复用常量与工具函数，
+# 必须等这些名字都定义完再导入，避免循环导入。
+from routes import dispatch  # noqa: E402
+import routes.manuscript  # noqa: E402,F401
+import routes.projects  # noqa: E402,F401
+import routes.drafts  # noqa: E402,F401
+import routes.outline  # noqa: E402,F401
+import routes.lexicon  # noqa: E402,F401
+import routes.assets  # noqa: E402,F401
+import routes.settings  # noqa: E402,F401
+import routes.vlm  # noqa: E402,F401
+
+
+def load_plugins() -> None:
+    """加载 plugins/<id>/backend.py；插件用 routes.route 注册自己的接口。"""
+    plugin_dir = ROOT_DIR / "plugins"
+    if not plugin_dir.is_dir():
+        return
+    import importlib.util
+
+    for entry in sorted(plugin_dir.iterdir()):
+        backend = entry / "backend.py"
+        if not backend.is_file():
+            continue
+        try:
+            spec = importlib.util.spec_from_file_location(f"localocr_plugin_{entry.name}", backend)
+            module = importlib.util.module_from_spec(spec)
+            assert spec.loader is not None
+            spec.loader.exec_module(module)
+            print(f"[plugin] loaded {entry.name}", flush=True)
+        except Exception:
+            traceback.print_exc()
+
+
+load_plugins()
 
 
 def start_server(port: int | None = None, state: AppState | None = None) -> tuple[OcrServer, int]:

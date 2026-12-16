@@ -29,7 +29,7 @@ FAILED = []
 
 def request(method, path, payload=None):
     data = None
-    headers = {}
+    headers = {"X-OCR-Token": server.AUTH_TOKEN}
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = "application/json; charset=utf-8"
@@ -200,7 +200,7 @@ def main():
 
     def oreq(method, path, payload=None):
         data = None
-        headers = {}
+        headers = {"X-OCR-Token": server.AUTH_TOKEN}
         if payload is not None:
             data = json.dumps(payload).encode("utf-8")
             headers["Content-Type"] = "application/json; charset=utf-8"
