@@ -30,6 +30,8 @@ export class ProjectFeature {
     const name = window.prompt("项目名称（按书名或章节命名）", this.suggestProjectName());
     if (name === null) return;
     try {
+      // 自动保存有 2.5s 防抖：先把手头没落盘的正文存掉，再建新项目
+      if (this.currentId && this.editor.dirty) await this.saveCurrent(true);
       const result = await api.projectNew((name || "").trim(), []);
       this.tabs.items.slice().forEach((item) => this.tabs.close(item.id));
       this.currentId = null;
@@ -50,6 +52,7 @@ export class ProjectFeature {
     const name = window.prompt("存为项目，名称（按书名或章节命名）", this.suggestProjectName());
     if (name === null) return;
     try {
+      if (this.currentId && this.editor.dirty) await this.saveCurrent(true);
       const result = await api.projectAdopt((name || "").trim());
       this.sidebar.setProject(result.project);
       this.toast(`已保存为项目「${result.project.name}」，之后会自动保存`);
@@ -63,6 +66,7 @@ export class ProjectFeature {
 
   async openProject(slug) {
     try {
+      if (this.currentId && this.editor.dirty) await this.saveCurrent(true);
       const result = await api.projectOpen(slug);
       this.tabs.items.slice().forEach((item) => this.tabs.close(item.id));
       this.currentId = null;
@@ -82,6 +86,7 @@ export class ProjectFeature {
     if (!this.snapshot?.project) return;
     if (!window.confirm("关闭当前项目？（内容已自动保存）")) return;
     try {
+      if (this.currentId && this.editor.dirty) await this.saveCurrent(true);
       await api.projectClose();
       this.tabs.items.slice().forEach((item) => this.tabs.close(item.id));
       this.currentId = null;

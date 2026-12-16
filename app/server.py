@@ -1183,12 +1183,12 @@ class AppState:
     def delete_volume(self, vid: str) -> tuple[bool, str]:
         with self.lock:
             chaps = [c["id"] for c in self.chapters if c.get("vol") == vid]
+            if chaps:
+                # 卷里还有章就拒绝：直接删卷会把章一起删掉，章里的稿变孤儿（正文还在，但章结构没了）
+                return False, f"这一卷里还有 {len(chaps)} 章，先把章删掉或移走"
             if any(self.groups.get(p, ("", ""))[0] == vid for p in self.order):
                 return False, "这一卷里还有页面，先移走或删掉"
             self.volumes = [v for v in self.volumes if v["id"] != vid]
-            self.chapters = [c for c in self.chapters if c["id"] not in chaps]
-            if not self.volumes:
-                self.volumes, self.chapters = [], []
             self.bump()
         self.save_project(force=True)
         return True, ""
@@ -1404,15 +1404,18 @@ class AppState:
                     chap,
                     (title or "").strip() or f"{target['title']}稿",
                     text,
-                    {"batchId": self.batches[0]["id"] if self.batches else "", "pageIds": [page_id(p) for p in paths]},
+                    {"batchId": self.batches[0]["id"] if self.batches else "", "pageIds": [page_id(p) for p in paths],
+                     "importHash": hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]},
                 )
                 if entry:
                     made.append(entry)
             else:
                 for path in paths:
                     name = (self.name_of(path) or "稿").rsplit(".", 1)[0]
-                    entry = self.new_draft(chap, name, (self.page_text(path) or "").strip(),
-                                           {"batchId": self.batches[0]["id"] if self.batches else "", "pageIds": [page_id(path)]})
+                    text_one = (self.page_text(path) or "").strip()
+                    entry = self.new_draft(chap, name, text_one,
+                                           {"batchId": self.batches[0]["id"] if self.batches else "", "pageIds": [page_id(path)],
+                                            "importHash": hashlib.sha1(text_one.encode("utf-8")).hexdigest()[:12]})
                     if entry:
                         made.append(entry)
             for path in paths:
@@ -1427,16 +1430,33 @@ class AppState:
         return True, "", made
 
     def undo_import(self, page_ids: list[str], draft_ids: list[str]) -> tuple[bool, str]:
-        """撤销一次「归入章节」：删掉刚建的稿，把手稿页退回未归稿。"""
+        """撤销一次「归入章节」：删掉刚建的稿，把手稿页退回未归稿。
+
+        安全阀：只删「归稿生成且之后没被改过」的稿。已设为定稿的、归稿后又被用户改过字的
+        （importHash 对不上）、或来源页对不上的旧稿，一律跳过，避免撤销误删用户自己的文字。
+        """
         with self.lock:
             dropped = 0
+            skipped = 0
             for did in draft_ids or []:
                 d = next((x for x in self.drafts if x["id"] == did), None)
                 if d is None:
                     continue
+                if d.get("status") == "final":
+                    skipped += 1
+                    continue
+                src = d.get("source") or {}
+                text_now = self.draft_text.get(did, "")
+                hash_saved = str(src.get("importHash") or "")
+                if not hash_saved:
+                    skipped += 1  # 没有归稿指纹（老稿/追加过的稿）——不能证明是这次新建的，保留
+                    continue
+                if hashlib.sha1(text_now.encode("utf-8")).hexdigest()[:12] != hash_saved:
+                    skipped += 1  # 归稿后用户改过字——不能删
+                    continue
                 self.draft_text.pop(did, None)
                 self.drafts = [x for x in self.drafts if x["id"] != did]
-                chap = next((c for c in self.chapters if c["id"] == d.get("chapterId")), None)
+                chap = next((c for c in self.chapters if c.get("id") == d.get("chapterId")), None)
                 if chap:
                     chap["draftIds"] = [x for x in chap.get("draftIds", []) if x != did]
                     if chap.get("currentDraftId") == did:
@@ -1457,7 +1477,8 @@ class AppState:
             if dropped or freed:
                 self.bump()
                 self.save_project(force=True)
-        return True, f"已撤销（删除 {dropped} 篇稿，{freed} 页退回手稿）"
+        tail = f"，{skipped} 篇已改动或来源不明的稿保留了" if skipped else ""
+        return True, f"已撤销（删除 {dropped} 篇稿，{freed} 页退回手稿{tail}）"
 
     def rename_page(self, pid: str, name: str) -> bool:
         name = (name or "").strip()

@@ -66,6 +66,9 @@ export class ViewBindings {
       clearTimeout(this.resizeTimer);
       this.resizeTimer = setTimeout(() => this.editor.scheduleMinimap(0), 150);
     });
+    // 关窗/刷新前把编辑器里没落盘的正文冲一次（自动保存有 2.5s 防抖，
+    // 否则打完字马上关窗，最后几秒的内容会丢）
+    this.on(window, "beforeunload", () => this.flushUnsaved());
     this.cleanup(() => clearTimeout(this.resizeTimer));
   }
 }

@@ -50,6 +50,22 @@ export class DocumentsFeature {
     }
   }
 
+  /** 关窗/刷新前的最后一冲：用 sendBeacon 把编辑器里未保存的正文发给后端（尽力而为）。 */
+  flushUnsaved() {
+    if (!this.currentId || !this.editor || !this.editor.dirty) return;
+    if (this.editor.pageId !== this.currentId) return;
+    const isDraft = Boolean(this.currentPage && this.currentPage.draft);
+    const url = isDraft ? "/api/draft/save" : "/api/page/save";
+    try {
+      const blob = new Blob([JSON.stringify({ id: this.currentId, text: this.editor.value })], {
+        type: "application/json",
+      });
+      if (navigator.sendBeacon(url, blob)) this.editor.setDirty(false);
+    } catch (_error) {
+      // 尽力而为，失败就让用户回到页面后再保存
+    }
+  }
+
   /** 清掉当前页的框叠加与原图（切文档/关标签/清空列表时） */
   resetImage() {
     this.currentPage = null;

@@ -62,6 +62,8 @@ export class ManuscriptActionsFeature {
   async clearAll() {
     if (!(this.snapshot?.pages || []).length) return;
     if (!window.confirm("清空手稿列表？\n\n只会清掉手稿页和识别结果；卷章结构、正文稿、资料都会保留，磁盘上的文件也不会删。")) return;
+    // 清手机稿之前，先把编辑器里没落盘的正文存掉（可能正在改某页/某稿）
+    if (this.currentId && this.editor.dirty) await this.saveCurrent(true);
     await api.clear();
     const drafts = new Set((this.snapshot?.drafts || []).map((d) => d.id));
     this.tabs.items.slice().forEach((item) => {
@@ -243,13 +245,21 @@ export class ManuscriptActionsFeature {
     try {
       const result = await api.importDrafts({ ids: pages.map((p) => p.id), chap, mode, draft: mode === "append" ? appendDraft : "", keep_image: true, title: "" });
       const made = result.drafts || [];
+      const created = Array.isArray(result.created)
+        ? result.created
+        : made.filter((d) => !d.appended).map((d) => d.id);
       await this.refresh(true);
       if (made.length) await this.openDoc(made[0].id);
-      const auto = before === 0 ? "（该章原本没有稿，已自动建「一稿」）" : "";
+      const auto = before === 0 && mode !== "append" ? "（该章原本没有稿，已自动建「一稿」）" : "";
+      if (!created.length) {
+        // 追加到已有稿：没有可撤销的「新建」，不给撤销（否则会把用户原有整篇稿删掉）
+        this.toast(made.length ? `已追加到「${made[0].title || "当前稿"}」` : "已写入");
+        return;
+      }
       this.toast(`已写入 ${made.length} 篇稿${auto}`, false, {
         label: "撤销",
         run: async () => {
-          await api.draftUndo(pages.map((p) => p.id), made.map((d) => d.id));
+          await api.draftUndo(pages.map((p) => p.id), created);
           await this.refresh(true);
           this.toast("已撤销这次写入");
         },
