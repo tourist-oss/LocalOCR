@@ -44,12 +44,17 @@ export class WritingFeature {
   }
 
   openChapterFirstDraft(chap) {
-    const drafts = (this.snapshot?.pages || []).filter((p) => p.kind === "text" && p.chap === chap);
+    // v5：稿在 snapshot.drafts 里，不再是 kind==="text" 的页面
+    const drafts = (this.snapshot?.drafts || [])
+      .filter((d) => d.chapterId === chap)
+      .sort((a, b) => (a.order || 0) - (b.order || 0));
     if (!drafts.length) {
       this.toast("这一章还没有草稿，用 Ctrl+N 新建一个", true);
       return;
     }
-    this.openDoc(drafts[0].id);
+    const chapter = (this.snapshot?.structure?.chapters || []).find((c) => c.id === chap);
+    const target = drafts.find((d) => d.id === (chapter && chapter.currentDraftId)) || drafts[0];
+    this.openDoc(target.id);
   }
 
   openDraftMenu(draft, x, y) {
@@ -297,25 +302,33 @@ export class WritingFeature {
     try {
       const result = await api.importDrafts(payload);
       $("draft-dialog").hidden = true;
-      await this.afterImport(ids, result.drafts || []);
+      await this.afterImport(ids, result.drafts || [], result.created);
     } catch (error) {
       this.toast(error.message, true);
     }
   }
 
-  /** 归稿成功后的统一收尾：刷新、打开第一篇、给一个可撤销的提示 */
-  async afterImport(pageIds, made) {
+  /** 归稿成功后的统一收尾：刷新、打开第一篇、给一个可撤销的提示。
+   *  createdIds 只包含「本次真正新建的稿」；追加到已有稿的不在其中——
+   *  以前把追加目标也当新建，点「撤销」会把用户原有整篇稿删掉。 */
+  async afterImport(pageIds, made, createdIds = null) {
     const first = made[0];
     this.lastRev = 0;
     await this.refresh(true);
     if (first && first.id) await this.openDoc(first.id);
-    const draftIds = made.map((d) => d.id);
+    const freshIds = Array.isArray(createdIds)
+      ? createdIds
+      : made.filter((d) => !d.appended).map((d) => d.id);
+    if (!freshIds.length) {
+      this.toast(made.length ? `已追加到「${first.title || "当前稿"}」` : "已归入");
+      return;
+    }
     const label = made.length ? `已归入 ${made.length} 篇稿` : "已归入";
     this.toast(label, false, {
       label: "撤销",
       run: async () => {
         try {
-          const undone = await api.draftUndo([...pageIds], draftIds);
+          const undone = await api.draftUndo([...pageIds], freshIds);
           this.lastRev = 0;
           await this.refresh(true);
           this.toast(undone.message || "已撤销");
@@ -364,7 +377,7 @@ export class WritingFeature {
   async importDirect(ids, chap, mode) {
     try {
       const result = await api.importDrafts({ ids, chap, mode, keep_image: true, title: "" });
-      await this.afterImport(ids, result.drafts || []);
+      await this.afterImport(ids, result.drafts || [], result.created);
     } catch (error) {
       this.toast(error.message, true);
     }
@@ -629,7 +642,8 @@ export class WritingFeature {
     const picked = await pickTextFile(".txt,.md,.markdown");
     if (!picked) return;
     try {
-      const preview = await api.outline(picked);
+      // 先让后端解析标题行（预览）。注意不是 api.outline()——那个读的是大纲树
+      const preview = await api.pagesOutline(picked, true);
       const titles = preview.titles || [];
       if (!titles.length) {
         this.toast("这个文件里没有可用的标题行", true);
@@ -639,10 +653,24 @@ export class WritingFeature {
       const more = titles.length > 8 ? "\n…" : "";
       const ok = window.confirm(`按大纲新建 ${titles.length} 个章节？\n\n${head}${more}`);
       if (!ok) return;
-      const result = await api.createPages(titles);
+      const volumes = this.snapshot?.structure?.volumes || [];
+      let volId = (volumes[0] && volumes[0].id) || "";
+      if (!volId) {
+        // 没有卷先建一个；章节必须挂在卷下面
+        const vol = await api.volumeNew("第一卷");
+        volId = (vol && (vol.volume?.id || vol.id)) || "";
+        if (!volId) throw new Error("创建卷失败");
+      }
+      // 建成真正的章（每章自动带一篇「一稿」）；不能用 createPages——
+      // 那个走 v4 的虚拟文本页，不进 v5 的 drafts，正文树里看不到（曾报「新建后稿子消失」）
+      let created = 0;
+      for (const title of titles) {
+        const row = await api.chapterNew(volId, title);
+        if (row && (row.chapter || row.id)) created += 1;
+      }
       this.lastRev = 0;
-      await this.refresh();
-      this.toast(`已新建 ${result.created || titles.length} 个章节`);
+      await this.refresh(true);
+      this.toast(`已新建 ${created} 章（每章带一篇草稿）`);
     } catch (error) {
       this.toast(error.message, true);
     }

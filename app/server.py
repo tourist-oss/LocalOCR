@@ -1394,7 +1394,10 @@ class AppState:
                     src["pageIds"] = list(dict.fromkeys(list(src.get("pageIds") or []) + [page_id(p) for p in paths]))
                     draft["source"] = src
                 self.bump()
-                made.append(self.draft_entry(draft))
+                entry = self.draft_entry(draft)
+                # 追加不是新建：不能进「撤销」名单，否则撤销会把用户原有的整篇稿删掉
+                entry["appended"] = True
+                made.append(entry)
             elif mode == "merge":
                 text = "\n\n".join((self.page_text(p) or "").strip() for p in paths)
                 entry = self.new_draft(
@@ -1768,6 +1771,11 @@ class AppState:
         return restored
 
     def clear(self) -> None:
+        """清空手稿列表（只动手稿域：图片页 / 识别结果 / 批次）。
+
+        两域分离：正文域（卷章结构、稿子、稿文本）和资料域（asset_meta）不归这里管，
+        「清空列表」不能把用户写好的稿子顺带删掉（曾发生：清空后整章稿子凭空消失）。
+        """
         if self.running:
             return
         with self.lock:
@@ -1780,14 +1788,8 @@ class AppState:
             self.acked.clear()
             self.groups.clear()
             self.sources.clear()
-            self.asset_meta = {}
-            self.volumes = []
-            self.chapters = []
-            self.drafts = []
-            self.draft_text = {}
             self.batches = []
             self.transferred = {}
-            self.current_draft = None
             self.current = None
             self.total = self.done = 0
             self.bump()

@@ -88,7 +88,9 @@ def _post_api_draft_import(h):
     )
     if not ok:
         return h.error(message, 400)
-    return h.send_json({"ok": True, "drafts": rows})
+    # 「撤销」只允许删本次真正新建的稿；追加到已有稿的不算
+    created = [d["id"] for d in rows if not d.get("appended")]
+    return h.send_json({"ok": True, "drafts": rows, "created": created})
 
 @route("POST", "/api/draft/new")
 def _post_api_draft_new(h):

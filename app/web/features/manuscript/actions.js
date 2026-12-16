@@ -61,11 +61,16 @@ export class ManuscriptActionsFeature {
 
   async clearAll() {
     if (!(this.snapshot?.pages || []).length) return;
-    if (!window.confirm("清空整个列表？（不会删除磁盘文件，编辑内容会丢失）")) return;
+    if (!window.confirm("清空手稿列表？\n\n只会清掉手稿页和识别结果；卷章结构、正文稿、资料都会保留，磁盘上的文件也不会删。")) return;
     await api.clear();
-    this.tabs.items.slice().forEach((item) => this.tabs.close(item.id));
-    this.currentId = null;
-    this.editor.clear();
+    const drafts = new Set((this.snapshot?.drafts || []).map((d) => d.id));
+    this.tabs.items.slice().forEach((item) => {
+      if (!drafts.has(item.id)) this.tabs.close(item.id);
+    });
+    if (!drafts.has(this.currentId)) {
+      this.currentId = null;
+      this.editor.clear();
+    }
     this.lastRev = 0;
     await this.refresh();
   }
