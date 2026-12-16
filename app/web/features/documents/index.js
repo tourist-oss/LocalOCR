@@ -324,6 +324,7 @@ export class DocumentsFeature {
       mean: 1,
       review: 0,
       chapter: chapter ? chapter.title : "",
+      chapterId: draft.chapterId || "",
       draft: true,
     };
   }
