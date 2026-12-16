@@ -412,8 +412,14 @@ export class TextEditor {
       this.gutterNodes.push(node);
     }
     this.gutter.textContent = "";
-    this.gutter.appendChild(fragment);
-    this.gutter.scrollTop = this.ta.scrollTop;
+    if (!this._gutterInner) {
+      this._gutterInner = document.createElement("div");
+      this._gutterInner.className = "gutter-inner";
+    }
+    this._gutterInner.textContent = "";
+    this._gutterInner.appendChild(fragment);
+    this.gutter.appendChild(this._gutterInner);
+    this.syncScroll();
   }
 
   buildBands() {
@@ -436,7 +442,7 @@ export class TextEditor {
       this.highlight.appendChild(band);
       this.bands.push(band);
     }
-    this.highlight.scrollTop = this.ta.scrollTop;
+    this.syncScroll();
   }
 
   scheduleBands(delay) {
@@ -690,8 +696,12 @@ export class TextEditor {
 
   syncScroll() {
     const top = this.ta.scrollTop;
-    this.gutter.scrollTop = top;
-    this.highlight.scrollTop = top;
+    // 段号槽、红带层没有自己的滚动容器（内容比 textarea 的 45vh 底部留白短），
+    // 用整体平移对齐；之前直接写 scrollTop 在内容不够长时会被钳成 0，滚动时就不跟了。
+    if (this._gutterInner) {
+      this._gutterInner.style.transform = `translateY(${-top}px)`;
+    }
+    this.highlight.style.transform = `translateY(${-top}px)`;
     if (this.lexLayer) {
       // 词库层和 textarea 同坐标系：整体平移即可对齐（含横向滚动）
       this.lexLayer.style.transform = `translate(${-this.ta.scrollLeft}px, ${-top}px)`;
