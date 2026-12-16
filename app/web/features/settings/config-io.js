@@ -1,8 +1,8 @@
 // 自动拆分自 app.js 的「配置导入导出」分区；行为与拆分前一致。
 import { $ } from "../../core/dom.js";
-import { MERGE_TAB_ID, OUTLINE_TAB_ID, LEAF_COLORS, STATUS_LABEL } from "../../core/constants.js";
-import { api, hasBridge, openImageViewer, openPath, pickFiles, pickFilesAny, pickFolder, pickImage, pickSaveDir, pickTextFile, readTextFile, saveTextFile, uploadDialog, whenBridgeReady } from "../../services/index.js";
-import { LEX_DEBOUNCE, ONBOARD_DELAY, QUALITY_LOW, TAB_LIMIT } from "../../config.js";
+// import { MERGE_TAB_ID, OUTLINE_TAB_ID, LEAF_COLORS, STATUS_LABEL } from "../../core/constants.js";
+import { api, readTextFile, saveTextFile } from "../../services/index.js";
+// import { LEX_DEBOUNCE, ONBOARD_DELAY, QUALITY_LOW, TAB_LIMIT } from "../../config.js";
 
 export class ConfigIoFeature {
   // ------------------------------------------------------------ 配置导入导出（D5）

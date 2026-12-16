@@ -127,10 +127,12 @@ app/            后端（Python）
     ui/         提示、视图等轻 UI
     shell/      App 核心与 DOM 绑定
   server.py launcher.py kernel.py image_window.py vlm.py
-  test_core.py test_format.py test_v5.py test_vlm.py
+  test_core.py test_format.py test_safety.py test_ui.py test_v5.py test_vlm.py
 data/dict/      词表与形近同音数据（来源见 data/dict/NOTICE.md）
 docs/           架构与开发指南
-tools/          VLM 评测/对齐/报告脚本（vlm_eval.py / vlm_align.py / vlm_report.py）
+tools/          评测/对齐/下载脚本（vlm_eval.py / vlm_align.py / vlm_report.py / vlm_dl.py / eval_*.py）
+docs/screenshots/ 界面验收截图
+.github/workflows/ci.yml  CI（Windows：语法检查 + 轻量测试 + 无头 Edge 冒烟）
 runtime/webview2/ 可选的随包 WebView2 固定版（大文件，勿提交）
 models/vlm/     VLM 模型（按需下载，勿提交）
 runtime/llama/  llama.cpp 运行时（勿提交）
@@ -178,11 +180,15 @@ VLM 三档在 HWDB 2.0Test 抽的 12 页上（不是 415 页全量，不能和�
 ```powershell
 .\venv\Scripts\python app\test_core.py      # 核心（分词/词表/形近同音）
 .\venv\Scripts\python app\test_format.py    # 格式规则（正例 + 幂等 + 不该动）
+.\venv\Scripts\python app\test_safety.py    # 本机访问令牌、Host/Origin 校验、脏写、VLM 空闲判定
+.\venv\Scripts\python app\test_ui.py        # 无头 Edge 冒烟（自建空项目，不需要 OCR 模型）
 .\venv\Scripts\python app\test_v5.py        # 项目模型与 HTTP 端到端（自建临时项目）
 .\venv\Scripts\python app\test_vlm.py       # VLM 行对齐、润色守卫、下载器状态机（不联网）
 ```
 
-这些脚本都会自建临时项目并在结束时删掉；`test_v5.py` 另外起两台独立服务，不碰 `projects/` 下已有项目；`test_vlm.py` 不访问外网（下载器用本地 `127.0.0.1` 临时服务测续传与校验）。
+这些脚本都会自建临时项目并在结束时删掉；`test_v5.py` 另外起两台独立服务，不碰 `projects/` 下已有项目；`test_vlm.py` 不访问外网（下载器用本地 `127.0.0.1` 临时服务测续传与校验）。`test_ui.py` 用系统自带的 Edge（CDP）跑，`--screenshot docs/screenshots/ui_e2e.png` 可以顺便出图。
+
+GitHub Actions（`.github/workflows/ci.yml`）在 Windows 上跑：`node --check` 全量 JS → `test_format` / `test_safety` / `test_vlm` → `test_ui` 冒烟。`test_v5.py` 需要下载识别模型，不进 CI。
 
 ## 已知限制
 
@@ -193,7 +199,8 @@ VLM 三档在 HWDB 2.0Test 抽的 12 页上（不是 415 页全量，不能和�
 - **建议词靠不住**：只有字面证据（同音/同形）足够强、或整词词频足够高时才给，命中率约 50%；它只是提示，不是自动纠错。
 - **专名识别需要喂**：新人名/地名第一次出现会被标红，点「加入词库」后全书生效。
 - 词库与基准都是**文本文件**，可以直接用编辑器改；`.txt` 之外的格式（docx/pdf）需要先转图片。
-- **数据安全**：写盘失败会在界面上弹提示（不再静默），打开项目时缺正文文件会告警；每章至少保留一篇稿（最后一稿拒绝删除）；归稿撤销只删本次新建的稿，改过字或已定稿的保留。
+- **数据安全**：写盘失败会在界面上弹提示（不再静默），打开项目时缺正文文件会告警；每章至少保留一篇稿（最后一稿拒绝删除）；归稿撤销只删本次新建的稿，改过字或已定稿的保留。保存时只重写内容真的变了的正文文件（用摘要比对 + 原子替换），不再每次全量写盘。
+- **本机访问控制**：服务只监听 `127.0.0.1`，启动时生成一次性访问令牌（`X-OCR-Token`，写进页面 meta，前端自动带上），并校验 `Host` 与 `Origin`——本机其他程序或网页没法直接调 `/api/*`。
 
 ## 许可
 

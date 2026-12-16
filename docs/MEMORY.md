@@ -13,6 +13,7 @@
 - 仓库 `https://github.com/tourist-oss/LocalOCR`（Public / MIT）。
 - 工作分支 **`refactor/modular-frontend`**（远端已同步），`main` 停在 `5692dd0`（旧单体前端），**不要切回 main**。
 - 最近关键提交（从新到旧）：
+  - 本轮（安全与性能加固）：本机访问令牌 + Host/Origin 校验、只写变更的正文文件（摘要比对 + 原子替换）、`detect_cached` 单次查表、VLM 空闲 600 s 回收、轮询分区渲染与签名缓存、全仓未用 import 清理（33 文件 664 处）、`tools/` 与 `docs/screenshots/` 整理、新增 `test_safety.py`/`test_ui.py` 与 CI（`.github/workflows/ci.yml`）
   - `db9e7b9` 编辑器滚动时段号槽/复核红带改用平移跟随
   - `2b02244` README 更新（VLM、数据安全、测试、目录）
   - `76e3037` 写盘失败可见 / 缺正文文件告警 / 唯一稿不可删
@@ -22,6 +23,7 @@
   - `2ff463c` VLM 下载断点续传；`0623e6b` 可信度守卫；`6ba5033` 下载器；`db1e6dd` VLM 三档；`6d5c84a` VLM 评测；`5faa1fb` VLM 探针
   - `404efe4` 生命周期化；`31e7407` 行为层重构（bindings 按域拆）+ 启动自检
 - 工作树应保持干净；临时脚本一般以 `_` 开头且被 `.gitignore` 的 `/_*.py` 忽略，用完删。
+- 评测/对齐/下载脚本在 `tools/`（`vlm_eval.py` `vlm_align.py` `vlm_report.py` `vlm_dl.py` `vlm_spike.py` `eval_*.py`）；界面截图在 `docs/screenshots/`（`.gitignore` 已用 `!docs/screenshots/**` 放行）。
 
 ## 3. 运行与验证
 
@@ -35,6 +37,8 @@ cd D:\LocalOCR
 ```
 
 - 测试都用临时项目目录（`LOCALOCR_PROJECTS` / 临时 AppState），不会动真实 `projects/`；但跑之前最好关掉应用。
+- 新增测试：`app/test_safety.py`（令牌/Origin/Host、同内容不重写、无 `.tmp`、VLM 空闲判定）、`app/test_ui.py`（无头 Edge CDP 冒烟，`--screenshot` 可出图；用空项目 + 卷章，不触发 OCR 模型加载）。
+- CI：`.github/workflows/ci.yml`（windows-latest，py3.13，`node --check` → `test_format`/`test_safety`/`test_vlm` → `test_ui`）。
 - 前端验证用无头 Edge + CDP 脚本（历史的 `_e2e_split.py` 模式：起 `server.py --port ... --no-window`、Edge `--remote-debugging-port`，`Runtime.evaluate` 驱动 `window.__app`）。前端语法只靠 `node --check` 不够（模块级语法错误会让整页白屏，需 CDP 捕获）。
 
 ## 4. 后端架构（`app/`）
@@ -50,6 +54,14 @@ cd D:\LocalOCR
   - 归稿撤销 `undo_import` 安全阀：无 `importHash` / 文字被改过 / 已定稿的稿不删；`append` 不可撤销，只有 `each` 新建的稿可撤销。
   - 写盘失败不再静默：`AppState.save_error` + `logs`，`snapshot()` 带 `save_error` 与 `warnings`；缺 `texts/*.txt` 打开项目时记 `warnings` 并写 error 日志。
   - 导出：正文稿 → 文件（默认 `项目/exports`）；手稿页正文 → 写入章节稿（空章自动建一稿、已归稿拦截、可撤销）。
+
+## 4.1 访问控制与写盘
+
+- `server.py` 启动生成 `AUTH_TOKEN = secrets.token_urlsafe(24)`，`serve_static` 给 `index.html` 注入 `<meta name="ocr-token">`；前端 `services/http/client.js` 的 `postJSON` 自动带 `X-OCR-Token`，`manuscript.js` 的 `upload` 与 `documents/index.js` `flushUnsaved()` 的 `sendBeacon`（用 `?token=`）也带。
+- Handler：`_is_loopback/_host_ok/_origin_ok/_token_ok`（`hmac.compare_digest`）；非本机 Host / 跨站 Origin / 缺令牌 → 403。
+- `save_project`：`_written_texts` 记每份稿上次写入的摘要（`text_digest`），内容没变不写；写用 `atomic_write_text`（`.tmp` + `replace`）；`open_project`/`new_project` 种入磁盘摘要作为基准。`self.save_error` 仍可见。
+- 前端轮询：`features/status/poll.js` 用 `POLL.running/idle`，`regionChanged(key, value)` 对页面/草稿/问题/项目/手稿/识别面板的签名比较后才调对应渲染；标题只在非 running 时更新。
+- `vlm.py` 空闲回收：`IDLE_SECONDS = 600`、`_IDLE_CHECK = 30`、`idle_expired(last, now, idle_seconds)`、`_start_idle_watch()`；`ask()` 成功调 `touch()`。
 
 ## 5. 前端架构（`app/web/`）
 
@@ -78,6 +90,7 @@ cd D:\LocalOCR
 
 - **不自动改稿子**：词库/靶点/润色只提示，改动只有用户点建议、手打替换、应用格式规则三种来源。
 - 改 py/js 一律用 `edit`/`write` 工具或 Python UTF-8 读写，**不要**用 PowerShell `Get-Content -Raw` + `Set-Content`（GBK 二次编码会写坏中文，犯过两次）；PowerShell here-string 里 `$(...)` 会被求值。
+- 批量改 JS import 别用正则 `\b` 匹配（`$` 不是单词字符会被误删），且 `Path.write_text` 默认会改行尾（LF→CRLF）；脚本自己维护时用 `newline="\n"`。
 - `Path.write_text(..., newline="\n")` 参数不能写成字面 `\\n`（会先截断文件）。
 - 前端模块级语法错误不触发 `window.onerror`、`node --check` 查不出；要 CDP `Log.enable`/`Network.enable` + reload 捕获。
 - 启动自检必须过（空元素、悬空方法引用、0 方法特性），自检数量应随功能变化更新。
@@ -100,3 +113,4 @@ cd D:\LocalOCR
 - VLM 档位已在本地下载好三套模型（`models/vlm`），但 P4 后的真实页面跑档位尚未再做一轮截图验收。
 - `docs/ARCHITECTURE.md` 可能落后于 `features/bindings/lexicon-ui.js`、`lifecycle.js` 等最新改动，继续改代码时顺带维护。
 - 前端特性仍是原型混入而非真正插件生命周期，若继续重构可沿 `mount/unmount` 深化。
+- 仍未做：`server.py` 仍是 3.6k 行上帝对象（路由已拆，`AppState` 没拆）、`registry` 原型混入未改、`window.__app` 仍常驻（调试方便）、`test_v5.py` 未进 CI（要下 OCR 模型）。

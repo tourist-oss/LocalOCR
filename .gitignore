@@ -41,6 +41,8 @@ _legacy_*.zip
 
 # ---- screenshots and logs
 ui_*.png
+!docs/screenshots/
+!docs/screenshots/**
 *.log
 
 # ---- editors

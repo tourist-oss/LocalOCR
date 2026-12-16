@@ -178,6 +178,11 @@ Handler 提供给路由函数的常用能力：
 
 特殊路由（`/`、`/web/`、`/window/image`）仍留在 `do_GET` 里，不进路由表。
 
+**访问控制**：服务只绑定 `127.0.0.1`，每次启动生成 `AUTH_TOKEN`（写进 `index.html` 的
+`meta[name="ocr-token"]`），所有 POST 必须带 `X-OCR-Token` 头（`sendBeacon` 走查询参数
+`?token=`）；GET/POST 都校验 `Host` 在本机白名单内、带 `Origin` 时必须与 Host 同源。
+浏览器扩展或本机别的程序拿不到令牌就调不了 `/api/*`。
+
 ### OCR 引擎与 VLM 档位
 
 `app/ocr_core.py` 的 `TIERS` 同时包含 RapidOCR 档（`tiny/small/medium/hand`）与
@@ -206,6 +211,10 @@ VLM 档（`VLM_TIERS = ("hunyuan", "glm", "dots")`）。选择机制只有一处
 软件本身不附带任何权重。
 
 **约束**：VLM 的输出永远只是「识别副本」，不会自动写进正文或草稿；是否采用由人决定。
+
+**空闲回收**：`_server` 记录最后一次请求时间 `last`，后台 `vlm-idle` 线程每 30 s 检查一次，
+超过 `IDLE_SECONDS = 600` 秒没有请求就停掉 `llama-server`（释放显存），下次用再按需拉起。
+判定函数 `idle_expired(last, now, idle_seconds)` 是纯函数，可单测。
 
 ## 6. 插件基础
 
@@ -267,6 +276,20 @@ for f in $(find app/web -name '*.js'); do node --input-type=module --check < "$f
 python3 app/launcher.py --no-window --port 8799
 curl -s http://127.0.0.1:8799/api/state | head -c 200
 ```
+
+自动化测试（Windows，`venv` 里跑）：
+
+```powershell
+.\venv\Scripts\python app\test_format.py
+.\venv\Scripts\python app\test_safety.py
+.\venv\Scripts\python app\test_vlm.py
+.\venv\Scripts\python app\test_ui.py --screenshot docs/screenshots/ui_e2e.png
+.\venv\Scripts\python app\test_v5.py
+```
+
+`test_safety.py` 覆盖令牌/Origin/Host 拒绝、只写变更文件（同内容保存 mtime 不变）、
+原子替换无 `.tmp` 残留、VLM 空闲过期；`test_ui.py` 用系统 Edge 无头 + CDP 跑前端冒烟
+（并验证启动自检与控制台零错误）。CI 见 `.github/workflows/ci.yml`。
 
 手工回归清单：导入图片 → 识别 → 编辑 → 保存 → 导出 → 重开项目 → 大纲绑定
 → 词库校对 → 逐条校对 → 拼接。

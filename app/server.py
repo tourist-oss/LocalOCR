@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import io
 import json
 import os
 import re
+import secrets
 import shutil
 import threading
 import time
@@ -72,6 +74,28 @@ PROJECTS_DIR = Path(os.environ.get("LOCALOCR_PROJECTS") or (ROOT_DIR / "projects
 # 项目里记的绝对路径一旦失效就只能重新指定图片）
 UPLOAD_DIR = ROOT_DIR / "uploads"
 LEGACY_UPLOAD_DIR = Path(os.environ.get("TEMP", str(ROOT_DIR))) / "localocr_uploads"
+
+# 本机服务的防伪令牌：网页从 <meta name="ocr-token"> 拿到，POST 时带回 X-OCR-Token。
+# 没有它，用户浏览任意网页时，那个网页都能向 http://127.0.0.1:端口 发请求改动项目数据。
+AUTH_TOKEN = secrets.token_urlsafe(24)
+
+
+def text_digest(text: str) -> str:
+    """正文内容摘要：用来判断 texts/*.txt 是否真的变了，避免每次保存重写全部文件。"""
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """同目录临时文件 + os.replace：写到一半断电也不会留下半截文件。"""
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
 
 
 def migrate_uploads() -> int:
@@ -619,6 +643,8 @@ class AppState:
         self.project_slug: str | None = None
         self.project_saved_at = 0.0
         self.project_pending = False
+        # 文件名（pageId / draftId）→ 上次成功写入磁盘的内容摘要；只重写变化的文本
+        self._written_texts: dict[str, str] = {}
         self.missing: set[str] = set()
         # path -> box 是否过时（识别图尺寸变了）；懒计算后缓存，避免每轮快照都开图片
         self.stale_cache: dict[str, bool] = {}
@@ -2012,6 +2038,12 @@ class AppState:
             self.project_pending = False
             texts = {entry["id"]: self.page_text(entry["path"]) for entry in entries}
             draft_texts = dict(self.draft_text)
+            current_ids = set(texts) | set(draft_texts)
+            # 已删除的页/稿不再跟踪；它们的文件由各自的删除操作处理
+            self._written_texts = {
+                k: v for k, v in self._written_texts.items() if k in current_ids
+            }
+            baseline = dict(self._written_texts)
         errs: list[str] = []
         try:
             write_project(slug, data)
@@ -2021,18 +2053,21 @@ class AppState:
         try:
             folder = PROJECTS_DIR / slug / "texts"
             folder.mkdir(parents=True, exist_ok=True)
-            for pid, text in texts.items():
-                try:
-                    (folder / f"{pid}.txt").write_text(text, encoding="utf-8")
-                except Exception as exc:
-                    traceback.print_exc()
-                    errs.append(f"手稿页文本 {pid}.txt 写入失败（{exc}）")
-            for did, text in draft_texts.items():
-                try:
-                    (folder / f"{did}.txt").write_text(text, encoding="utf-8")
-                except Exception as exc:
-                    traceback.print_exc()
-                    errs.append(f"稿文本 {did}.txt 写入失败（{exc}）")
+            written: dict[str, str] = {}
+            for kind, mapping in (("手稿页文本", texts), ("稿文本", draft_texts)):
+                for ident, text in mapping.items():
+                    digest = text_digest(text)
+                    if baseline.get(ident) == digest:
+                        continue
+                    try:
+                        atomic_write_text(folder / f"{ident}.txt", text)
+                        written[ident] = digest
+                    except Exception as exc:
+                        traceback.print_exc()
+                        errs.append(f"{kind} {ident}.txt 写入失败（{exc}）")
+            if written:
+                with self.lock:
+                    self._written_texts.update(written)
         except Exception as exc:
             traceback.print_exc()
             errs.append(f"texts 目录写入失败（{exc}）")
@@ -2068,6 +2103,7 @@ class AppState:
             self.chapters = []
             self.drafts = []
             self.draft_text = {}
+            self._written_texts = {}
             self.batches = []
             self.transferred = {}
             self.current_draft = None
@@ -2141,7 +2177,9 @@ class AppState:
             if self.running:
                 return False, "正在识别，先停止识别再切换项目"
             texts_dir = PROJECTS_DIR / slug / "texts"
+            disk_texts: dict[str, str] = {}
             self.warnings = []
+            self._written_texts = {}
             self.order.clear()
             self.pages.clear()
             self.status.clear()
@@ -2176,6 +2214,8 @@ class AppState:
                     if msg not in self.warnings:
                         self.warnings.append(msg)
                         self.log("error", msg)
+                else:
+                    disk_texts[did] = text
                 draft.pop("_text", None)
                 self.drafts.append(draft)
                 self.draft_text[did] = text
@@ -2191,6 +2231,7 @@ class AppState:
                 try:
                     if text_file.exists():
                         content = text_file.read_text(encoding="utf-8")
+                        disk_texts[pid] = content
                 except Exception:
                     content = ""
                 if not content:
@@ -2248,6 +2289,7 @@ class AppState:
             self.canon.set_project(PROJECTS_DIR / slug)
             self.project_saved_at = time.time()
             self.project_pending = False
+            self._written_texts = {k: text_digest(v) for k, v in disk_texts.items()}
             self.bump()
         self.log("info", f"打开项目：{data.get('name') or slug}（{len(self.order)} 页）")
         self.touch_recent_project(slug)
@@ -3012,7 +3054,8 @@ class AppState:
             texts = [self.page_text(path) for path in self.order]
             # 稿子也是本书的一部分：只统计图片手稿，会让稿子里的人名反复被标
             texts.extend(self.draft_text.get(d["id"], "") for d in self.drafts)
-        fingerprint = tuple(len(text) for text in texts)
+        # 光比长度不够：同长度改字（最常见的错字修正）会让自动词表/疑似专名计数停在旧值
+        fingerprint = tuple((len(text), hash(text)) for text in texts)
         cached = self._lex_auto
         if cached.get("fp") == fingerprint:
             return cached["words"]
@@ -3428,10 +3471,41 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return {}
 
+    # ---- 访问控制（只允许本机同源页面；POST 还必须带页面里的令牌）
+    @staticmethod
+    def _is_loopback(host: str | None) -> bool:
+        if not host:
+            return False
+        name = host.strip().lower()
+        if name.startswith("["):
+            name = name[1:].split("]", 1)[0]
+        elif ":" in name:
+            name = name.rsplit(":", 1)[0]
+        return name in ("127.0.0.1", "localhost", "::1")
+
+    def _host_ok(self) -> bool:
+        return self._is_loopback(self.headers.get("Host"))
+
+    def _origin_ok(self) -> bool:
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            return True  # 非浏览器客户端 / sendBeacon 可能不带 Origin
+        try:
+            parts = urllib.parse.urlsplit(origin)
+        except ValueError:
+            return False
+        return parts.scheme in ("http", "https") and self._is_loopback(parts.hostname)
+
+    def _token_ok(self) -> bool:
+        supplied = self.headers.get("X-OCR-Token") or self.query().get("token") or ""
+        return bool(supplied) and hmac.compare_digest(supplied, AUTH_TOKEN)
+
     # ---- GET
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(parsed.path)
+        if not self._host_ok() or not self._origin_ok():
+            return self.error("仅允许本机页面访问", 403)
         if path in ("/", "/index.html"):
             return self.serve_static("index.html")
         if path.startswith("/web/"):
@@ -3449,6 +3523,10 @@ class Handler(BaseHTTPRequestHandler):
         # 先把请求体读干净：否则 keep-alive 下残留字节会污染下一个请求
         self._body_cache = None
         self._read_body()
+        if not self._host_ok() or not self._origin_ok():
+            return self.error("仅允许本机页面访问", 403)
+        if not self._token_ok():
+            return self.error("缺少或错误的访问令牌", 403)
         try:
             if dispatch(self, "POST", path):
                 return
@@ -3467,6 +3545,14 @@ class Handler(BaseHTTPRequestHandler):
         if not target.is_file():
             return self.error("文件不存在", 404)
         data = target.read_bytes()
+        if rel == "index.html":
+            # 把防伪令牌嵌进页面，前端 POST 时带回来（见 client.js postJSON）
+            html = data.decode("utf-8")
+            marker = '<meta name="ocr-token"'
+            if marker not in html:
+                token_meta = f'\n    <meta name="ocr-token" content="{AUTH_TOKEN}">'
+                html = html.replace("</head>", token_meta + "\n  </head>", 1)
+                data = html.encode("utf-8")
         mime = MIME.get(target.suffix.lower(), "application/octet-stream")
         self.send_bytes(data, mime, cache="no-cache")
 

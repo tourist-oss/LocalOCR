@@ -1,8 +1,10 @@
 import json
 import sys
+import tempfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from PIL import Image, ImageDraw
 
 # 路径一律从本文件推导，整个目录搬走/改名都不用改代码
 APP_DIR = Path(__file__).resolve().parent
@@ -10,8 +12,13 @@ ROOT_DIR = APP_DIR.parent
 sys.path.insert(0, str(APP_DIR))
 from ocr_core import Line, OcrEngine, Page, list_images, write_outputs
 
-SAMPLE = ROOT_DIR / "test.png"
-OUT_DIR = ROOT_DIR / "out_test"
+# 自造一张样张，不依赖仓库里是否存在 test.png（CI 里也能跑）
+_TMP = Path(tempfile.mkdtemp(prefix="localocr-core-"))
+SAMPLE = _TMP / "sample.png"
+_img = Image.new("RGB", (900, 260), "white")
+ImageDraw.Draw(_img).rectangle([20, 30, 200, 70], outline="black")
+_img.save(SAMPLE)
+OUT_DIR = _TMP / "out_test"
 
 t0 = time.time()
 engine = OcrEngine(tier="small")

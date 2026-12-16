@@ -144,7 +144,10 @@ MAX_SIDE = 1024
 MAX_TOKENS = 1600
 
 _lock = threading.Lock()
-_server: dict = {"id": None, "proc": None, "log": None}
+_server: dict = {"id": None, "proc": None, "log": None, "last": 0.0, "idle_thread": None}
+# 没人用超过这么久就把 llama-server 停掉，释放显存/内存（模型几 GB，不该常驻）
+IDLE_SECONDS = 600
+_IDLE_CHECK = 30
 _det_engine = None
 
 
@@ -442,7 +445,7 @@ def _wait_health(deadline: float) -> bool:
 
 def _stop_locked() -> None:
     proc = _server.get("proc")
-    _server.update({"id": None, "proc": None})
+    _server.update({"id": None, "proc": None, "last": 0.0})
     if proc is not None and proc.poll() is None:
         proc.terminate()
         try:
@@ -460,6 +463,7 @@ def ensure_server(model_id: str) -> None:
     with _lock:
         proc = _server.get("proc")
         if _server["id"] == model_id and proc is not None and proc.poll() is None and _health():
+            _server["last"] = time.time()
             return
         _stop_locked()
 
@@ -491,7 +495,8 @@ def ensure_server(model_id: str) -> None:
             cwd=str(ROOT_DIR),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        _server.update({"id": model_id, "proc": proc, "log": str(log_path)})
+        _server.update({"id": model_id, "proc": proc, "log": str(log_path), "last": time.time()})
+        _start_idle_watch()
         if not _wait_health(time.time() + 300):
             tail = ""
             try:
@@ -505,6 +510,39 @@ def ensure_server(model_id: str) -> None:
 def stop_server() -> None:
     with _lock:
         _stop_locked()
+
+
+def _start_idle_watch() -> None:
+    """惰性启动空闲看门狗：只启动一次。"""
+    if _server.get("idle_thread") is not None:
+        return
+    thread = threading.Thread(target=_idle_watch, name="vlm-idle", daemon=True)
+    _server["idle_thread"] = thread
+    thread.start()
+
+
+def _idle_watch() -> None:
+    while True:
+        time.sleep(_IDLE_CHECK)
+        with _lock:
+            proc = _server.get("proc")
+            if proc is None or proc.poll() is not None:
+                continue
+            last = float(_server.get("last") or 0)
+            if idle_expired(last, time.time()):
+                _stop_locked()
+
+
+def idle_expired(last: float, now: float, idle_seconds: float = IDLE_SECONDS) -> bool:
+    """判断「距上次使用是否已超过空闲阈值」——纯函数，便于测试。"""
+    return bool(last) and (now - last) >= idle_seconds
+
+
+def touch() -> None:
+    """每次发起推理时刷新「最近使用时间」。"""
+    with _lock:
+        if _server.get("id"):
+            _server["last"] = time.time()
 
 
 atexit.register(stop_server)
@@ -543,7 +581,9 @@ def ask(image_url: str, max_tokens: int = MAX_TOKENS) -> dict:
         headers={"Content-Type": "application/json"},
     )
     with urllib.request.urlopen(req, timeout=1800) as resp:
-        return json.loads(resp.read().decode())
+        data = json.loads(resp.read().decode())
+    touch()
+    return data
 
 
 def char_probs(payload: dict) -> tuple[str, list[tuple[str, float]]]:

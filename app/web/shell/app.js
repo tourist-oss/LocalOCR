@@ -20,10 +20,10 @@ import { TextEditor } from "../editor.js";
 import { Sidebar } from "../sidebar.js";
 import { CommandPalette } from "../command.js";
 import { ContextMenu } from "../menu.js";
-import { LEX_DEBOUNCE, ONBOARD_DELAY, QUALITY_LOW, TAB_LIMIT } from "../config.js";
+import { LEX_DEBOUNCE } from "../config.js";
 import { $ } from "../core/dom.js";
 import { createLifecycle } from "../core/lifecycle.js";
-import { MERGE_TAB_ID, OUTLINE_TAB_ID, LEAF_COLORS, STATUS_LABEL } from "../core/constants.js";
+// import { MERGE_TAB_ID, OUTLINE_TAB_ID, LEAF_COLORS, STATUS_LABEL } from "../core/constants.js";
 
 export class App {
   constructor() {

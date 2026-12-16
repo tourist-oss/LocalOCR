@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "refactor/**"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: JS syntax check (node --check)
+        shell: pwsh
+        run: |
+          $bad = 0
+          Get-ChildItem app/web -Recurse -Filter *.js | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { $bad++; Write-Host "FAIL $($_.FullName)" }
+          }
+          if ($bad -gt 0) { exit 1 }
+          Write-Host "node --check: all JS files OK"
+      - name: Lightweight backend tests
+        run: |
+          python app/test_format.py
+          python app/test_safety.py
+          python app/test_vlm.py
+      - name: UI e2e smoke (headless Edge via CDP)
+        run: python app/test_ui.py --screenshot docs/screenshots/ui_e2e.png

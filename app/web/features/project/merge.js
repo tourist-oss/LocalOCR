@@ -1,8 +1,8 @@
 // 自动拆分自 app.js 的「拼接」分区；行为与拆分前一致。
 import { $ } from "../../core/dom.js";
-import { MERGE_TAB_ID, OUTLINE_TAB_ID, LEAF_COLORS, STATUS_LABEL } from "../../core/constants.js";
-import { api, hasBridge, openImageViewer, openPath, pickFiles, pickFilesAny, pickFolder, pickImage, pickSaveDir, pickTextFile, readTextFile, saveTextFile, uploadDialog, whenBridgeReady } from "../../services/index.js";
-import { LEX_DEBOUNCE, ONBOARD_DELAY, QUALITY_LOW, TAB_LIMIT } from "../../config.js";
+import { MERGE_TAB_ID, STATUS_LABEL } from "../../core/constants.js";
+import { api, hasBridge, openPath, pickSaveDir } from "../../services/index.js";
+import { TAB_LIMIT } from "../../config.js";
 
 export class MergeFeature {
   // ------------------------------------------------------------ 拼接（独立标签页）

@@ -1,9 +1,9 @@
 // 词库域的界面入口：开关、徽标、词库管理、专名基准、格式规范化、替换历史。
 // 与 settings.js 的分工：这里全是「词库/校对」这条链上的东西。
 import { $ } from "../../core/dom.js";
-import { MERGE_TAB_ID, OUTLINE_TAB_ID, LEAF_COLORS, STATUS_LABEL } from "../../core/constants.js";
-import { api, hasBridge, openImageViewer, openPath, pickFiles, pickFilesAny, pickFolder, pickImage, pickSaveDir, pickTextFile, readTextFile, saveTextFile, uploadDialog, whenBridgeReady } from "../../services/index.js";
-import { LEX_DEBOUNCE, ONBOARD_DELAY, QUALITY_LOW, TAB_LIMIT } from "../../config.js";
+// import { MERGE_TAB_ID, OUTLINE_TAB_ID, LEAF_COLORS, STATUS_LABEL } from "../../core/constants.js";
+import { api } from "../../services/index.js";
+// import { LEX_DEBOUNCE, ONBOARD_DELAY, QUALITY_LOW, TAB_LIMIT } from "../../config.js";
 
 export class LexiconUiBindings {
   bindLexiconUi() {

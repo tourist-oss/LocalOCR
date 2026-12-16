@@ -1,5 +1,5 @@
 // 手稿/识别域：图片页、识别任务、页面读写、核对、原图 URL。
-import { request, postJSON } from "./client.js";
+import { request, postJSON, apiToken } from "./client.js";
 import { THUMB_SIZE } from "../../config.js";
 
 export const manuscriptApi = {
@@ -42,7 +42,7 @@ export const manuscriptApi = {
   async upload(file) {
     const response = await fetch(`/api/upload?name=${encodeURIComponent(file.name)}`, {
       method: "POST",
-      headers: { "Content-Type": "application/octet-stream" },
+    headers: { "Content-Type": "application/octet-stream", "X-OCR-Token": apiToken() },
       body: file,
     });
     if (!response.ok) {

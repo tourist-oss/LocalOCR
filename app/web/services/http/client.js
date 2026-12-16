@@ -14,10 +14,16 @@ export async function request(url, options = {}) {
   return data;
 }
 
+// 服务端每次启动随机生成的访问令牌，index.html 由后端注入 <meta name="ocr-token">
+export function apiToken() {
+  const meta = document.querySelector('meta[name="ocr-token"]');
+  return (meta && meta.content) || "";
+}
+
 export function postJSON(url, body) {
   return request(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-OCR-Token": apiToken() },
     body: JSON.stringify(body || {}),
   });
 }

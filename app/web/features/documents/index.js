@@ -1,8 +1,8 @@
 // 自动拆分自 app.js 的「文档」分区；行为与拆分前一致。
 import { $ } from "../../core/dom.js";
-import { MERGE_TAB_ID, OUTLINE_TAB_ID, LEAF_COLORS, STATUS_LABEL } from "../../core/constants.js";
-import { api, hasBridge, openImageViewer, openPath, pickFiles, pickFilesAny, pickFolder, pickImage, pickSaveDir, pickTextFile, readTextFile, saveTextFile, uploadDialog, whenBridgeReady } from "../../services/index.js";
-import { LEX_DEBOUNCE, ONBOARD_DELAY, QUALITY_LOW, TAB_LIMIT } from "../../config.js";
+import { MERGE_TAB_ID, OUTLINE_TAB_ID } from "../../core/constants.js";
+import { api } from "../../services/index.js";
+import { TAB_LIMIT } from "../../config.js";
 
 export class DocumentsFeature {
   // ------------------------------------------------------------ 文档
@@ -55,7 +55,10 @@ export class DocumentsFeature {
     if (!this.currentId || !this.editor || !this.editor.dirty) return;
     if (this.editor.pageId !== this.currentId) return;
     const isDraft = Boolean(this.currentPage && this.currentPage.draft);
-    const url = isDraft ? "/api/draft/save" : "/api/page/save";
+    // sendBeacon 不能带自定义请求头，令牌只能走查询参数
+    const token = (document.querySelector('meta[name="ocr-token"]') || {}).content || "";
+    const base = isDraft ? "/api/draft/save" : "/api/page/save";
+    const url = token ? `${base}?token=${encodeURIComponent(token)}` : base;
     try {
       const blob = new Blob([JSON.stringify({ id: this.currentId, text: this.editor.value })], {
         type: "application/json",

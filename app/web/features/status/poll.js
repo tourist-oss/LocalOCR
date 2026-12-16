@@ -1,14 +1,14 @@
 // 自动拆分自 app.js 的「状态轮询」分区；行为与拆分前一致。
 import { $ } from "../../core/dom.js";
-import { MERGE_TAB_ID, OUTLINE_TAB_ID, LEAF_COLORS, STATUS_LABEL } from "../../core/constants.js";
-import { api, hasBridge, openImageViewer, openPath, pickFiles, pickFilesAny, pickFolder, pickImage, pickSaveDir, pickTextFile, readTextFile, saveTextFile, uploadDialog, whenBridgeReady } from "../../services/index.js";
-import { LEX_DEBOUNCE, ONBOARD_DELAY, QUALITY_LOW, TAB_LIMIT } from "../../config.js";
+// import { MERGE_TAB_ID, OUTLINE_TAB_ID, LEAF_COLORS, STATUS_LABEL } from "../../core/constants.js";
+import { api } from "../../services/index.js";
+import { POLL } from "../../config.js";
 
 export class StatusFeature {
   // ------------------------------------------------------------ 状态轮询
   async poll() {
     await this.refresh();
-    const delay = this.snapshot && this.snapshot.running ? 400 : 1500;
+    const delay = this.snapshot && this.snapshot.running ? POLL.running : POLL.idle;
     this.pollTimer = setTimeout(() => this.poll(), delay);
   }
 
@@ -71,12 +71,22 @@ export class StatusFeature {
     }
     const ocrPages = allPages.filter((p) => p.kind !== "text");
     this.chapters = (data.structure || {}).chapters || [];
-    this.sidebar.renderDocs(ocrPages, {
-      activeId: this.currentId,
-      editedCount: data.edited_count,
-      structure: null,   // 手稿视图就是一条待处理队列，不按卷章分组
-    });
-    this.sidebar.renderProblems(data.problem_items || []);
+    if (
+      this.regionChanged("docs", {
+        pages: ocrPages,
+        activeId: this.currentId,
+        editedCount: data.edited_count,
+      })
+    ) {
+      this.sidebar.renderDocs(ocrPages, {
+        activeId: this.currentId,
+        editedCount: data.edited_count,
+        structure: null,   // 手稿视图就是一条待处理队列，不按卷章分组
+      });
+    }
+    if (this.regionChanged("problems", data.problem_items || [])) {
+      this.sidebar.renderProblems(data.problem_items || []);
+    }
     // 校对视图顶部：一句话说清「识别到哪了、还有多少要复核」
     const proofStat = $("proof-stat");
     if (proofStat) {
@@ -95,19 +105,35 @@ export class StatusFeature {
     const binds = (data.outline && data.outline.bindings) || [];
     const bindCounts = {};
     for (const b of binds) bindCounts[b.chap] = (bindCounts[b.chap] || 0) + 1;
-    this.sidebar.renderProject({
-      project: data.project || null,
-      volumes: structure.volumes || [],
-      chapters: structure.chapters || [],
-      drafts,
-      assets: data.assets || [],
-      batches: data.batches || [],
-      bindCounts,
-    });
-    this.renderManuscript(data.batches || [], ocrPages);
+    if (
+      this.regionChanged("project", {
+        project: data.project || null,
+        volumes: structure.volumes || [],
+        chapters: structure.chapters || [],
+        drafts,
+        assets: data.assets || [],
+        batches: data.batches || [],
+        bindCounts,
+      })
+    ) {
+      this.sidebar.renderProject({
+        project: data.project || null,
+        volumes: structure.volumes || [],
+        chapters: structure.chapters || [],
+        drafts,
+        assets: data.assets || [],
+        batches: data.batches || [],
+        bindCounts,
+      });
+    }
+    if (this.regionChanged("manuscript", { batches: data.batches || [], pages: ocrPages })) {
+      this.renderManuscript(data.batches || [], ocrPages);
+    }
     if (!$("hand-dialog")?.hidden) this.updateHandDialogMeta();
     if (this.el.ocrPanel && !this.el.ocrPanel.hidden) {
-      this.renderOcrPanel(data.pages || [], data.batches || []);
+      if (this.regionChanged("ocrPanel", { pages: data.pages || [], batches: data.batches || [] })) {
+        this.renderOcrPanel(data.pages || [], data.batches || []);
+      }
     }
 
     // 更新状态栏
@@ -123,7 +149,7 @@ export class StatusFeature {
       document.title = `${data.done}/${data.total} · LocalOCR 文本工作台`;
     } else {
       engine.classList.remove("busy");
-      engine.textContent = data.pages.length ? "就绪" : "空列表";
+      engine.textContent = data.pages.length || drafts.length ? "就绪" : "空列表";
       engine.title = "就绪";
       $("status-progress").textContent = "";
       $("btn-start").disabled = false;
@@ -199,9 +225,21 @@ export class StatusFeature {
       this.renderMergeList(data.pages);
       this.scheduleMergeRefresh();
     }
-    document.title = data.pages.length
-      ? `LocalOCR · ${data.pages.length} 个文件`
-      : "LocalOCR 文本工作台";
+    // 识别中标题由上面的进度分支负责；这里只在空闲时设置，避免把进度标题覆盖掉
+    if (!data.running) {
+      document.title = data.pages.length
+        ? `LocalOCR · ${data.pages.length} 个文件`
+        : "LocalOCR 文本工作台";
+    }
+  }
+
+  /** 按区域记录输入签名：只有真变了才重渲染，避免每次自动保存都把整棵侧栏重建 */
+  regionChanged(key, value) {
+    const sig = JSON.stringify(value);
+    if (!this._regionSigs) this._regionSigs = {};
+    if (this._regionSigs[key] === sig) return false;
+    this._regionSigs[key] = sig;
+    return true;
   }
 
   /** 手稿视图顶部：批次标题 + 进度（页网格本身复用 renderDocs 的列表） */
