@@ -133,5 +133,5 @@ def _post_api_draft_rename(h):
 
 @route("POST", "/api/draft/delete")
 def _post_api_draft_delete(h):
-    ok = h.state.delete_draft(str(h.body_json().get("id") or ""))
-    return h.send_json({"ok": True}) if ok else h.error("删除失败", 400)
+    ok, message = h.state.delete_draft(str(h.body_json().get("id") or ""))
+    return h.send_json({"ok": True}) if ok else h.error(message or "删除失败", 400)

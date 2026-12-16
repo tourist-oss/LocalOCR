@@ -610,6 +610,8 @@ class AppState:
         self.engine: OcrEngine | None = None
         self.worker: threading.Thread | None = None
         self.logs: list[dict] = []
+        self.save_error = ""       # 最近一次写盘失败的原因；恢复成功后清空
+        self.warnings: list[str] = []  # 打开项目时发现的问题（缺正文文件等），前端提示一次
         self.settings = load_settings()
         self.thumb_cache: dict[str, bytes] = {}
         # 项目：一个项目 = projects/<slug>/project.json + texts/<pageId>.txt
@@ -893,12 +895,14 @@ class AppState:
         self.save_project(force=True)
         return True
 
-    def delete_draft(self, draft_id: str) -> bool:
+    def delete_draft(self, draft_id: str) -> tuple[bool, str]:
         with self.lock:
             draft = next((d for d in self.drafts if d["id"] == draft_id), None)
             if draft is None:
-                return False
+                return False, "稿不存在"
             chap = self._chapter(draft["chapterId"])
+            if chap is not None and len(self._drafts_of(chap["id"])) <= 1:
+                return False, "这是这一章唯一的稿，不能删；要清空请删整章，或先新建一稿再删"
             self.drafts = [d for d in self.drafts if d["id"] != draft_id]
             self.draft_text.pop(draft_id, None)
             if chap is not None:
@@ -913,7 +917,7 @@ class AppState:
         if slug:
             (PROJECTS_DIR / slug / "texts" / f"{draft_id}.txt").unlink(missing_ok=True)
         self.save_project(force=True)
-        return True
+        return True, ""
 
     def draft_payload(self, draft_id: str) -> dict | None:
         with self.lock:
@@ -2008,16 +2012,38 @@ class AppState:
             self.project_pending = False
             texts = {entry["id"]: self.page_text(entry["path"]) for entry in entries}
             draft_texts = dict(self.draft_text)
+        errs: list[str] = []
         try:
             write_project(slug, data)
+        except Exception as exc:
+            traceback.print_exc()
+            errs.append(f"project.json 写入失败（{exc}）")
+        try:
             folder = PROJECTS_DIR / slug / "texts"
             folder.mkdir(parents=True, exist_ok=True)
             for pid, text in texts.items():
-                (folder / f"{pid}.txt").write_text(text, encoding="utf-8")
+                try:
+                    (folder / f"{pid}.txt").write_text(text, encoding="utf-8")
+                except Exception as exc:
+                    traceback.print_exc()
+                    errs.append(f"手稿页文本 {pid}.txt 写入失败（{exc}）")
             for did, text in draft_texts.items():
-                (folder / f"{did}.txt").write_text(text, encoding="utf-8")
-        except Exception:
+                try:
+                    (folder / f"{did}.txt").write_text(text, encoding="utf-8")
+                except Exception as exc:
+                    traceback.print_exc()
+                    errs.append(f"稿文本 {did}.txt 写入失败（{exc}）")
+        except Exception as exc:
             traceback.print_exc()
+            errs.append(f"texts 目录写入失败（{exc}）")
+        if errs:
+            summary = "；".join(errs[:3]) + ("…" if len(errs) > 3 else "")
+            if summary != self.save_error:
+                self.log("error", f"保存失败：{summary}")
+            self.save_error = summary
+        elif self.save_error:
+            self.save_error = ""
+            self.log("info", "保存恢复正常")
 
     def flush_project(self) -> None:
         """识别/编辑过程中节流落盘，由 snapshot 定期触发。"""
@@ -2115,6 +2141,7 @@ class AppState:
             if self.running:
                 return False, "正在识别，先停止识别再切换项目"
             texts_dir = PROJECTS_DIR / slug / "texts"
+            self.warnings = []
             self.order.clear()
             self.pages.clear()
             self.status.clear()
@@ -2140,8 +2167,15 @@ class AppState:
                 did = str(draft["id"])
                 try:
                     text = (texts_dir / f"{did}.txt").read_text(encoding="utf-8")
-                except OSError:
+                except Exception:
                     text = str(draft.pop("_text", "") or "")
+                    msg = (
+                        f"稿「{draft.get('title') or did}」的正文文件 texts/{did}.txt "
+                        "缺失或读不出，已按空稿打开（请检查备份；别急着在空稿上编辑，以免覆盖）"
+                    )
+                    if msg not in self.warnings:
+                        self.warnings.append(msg)
+                        self.log("error", msg)
                 draft.pop("_text", None)
                 self.drafts.append(draft)
                 self.draft_text[did] = text
@@ -2157,7 +2191,7 @@ class AppState:
                 try:
                     if text_file.exists():
                         content = text_file.read_text(encoding="utf-8")
-                except OSError:
+                except Exception:
                     content = ""
                 if not content:
                     content = str(item.get("text") or "")
@@ -3285,6 +3319,8 @@ class AppState:
                 "lexicon": self.lexicon_brief(),
                 "pages": [self.page_row(p) for p in self.order],
                 "logs": self.logs[-80:],
+                "save_error": self.save_error,
+                "warnings": list(self.warnings),
             }
 
     def search(self, query: str, limit: int = 200) -> list[dict]:

@@ -53,6 +53,22 @@ export class StatusFeature {
     // v5：data.drafts 是正文稿，data.pages 只剩手稿页
     const allPages = data.pages || [];
     const drafts = data.drafts || [];
+    // 后端写盘失败 / 打开项目时的异常，提示出来（此前这两种情况是静默的）
+    if (data.save_error) {
+      if (this._lastSaveError !== data.save_error) {
+        this._lastSaveError = data.save_error;
+        this.toast(`保存失败：${data.save_error}`, true);
+      }
+    } else if (this._lastSaveError) {
+      this._lastSaveError = "";
+      this.toast("保存恢复正常");
+    }
+    if (!this._shownWarnings) this._shownWarnings = new Set();
+    for (const msg of data.warnings || []) {
+      if (this._shownWarnings.has(msg)) continue;
+      this._shownWarnings.add(msg);
+      this.toast(msg, true);
+    }
     const ocrPages = allPages.filter((p) => p.kind !== "text");
     this.chapters = (data.structure || {}).chapters || [];
     this.sidebar.renderDocs(ocrPages, {
